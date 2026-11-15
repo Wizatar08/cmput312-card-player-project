@@ -1,0 +1,37 @@
+[0.787s] Invoking command in '/home/kj/Desktop/cmput312-card-player-project/src/test_pkg_2': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/test_pkg_2 build --build-base /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build install --record /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/install.log --install-scripts $base/lib/test_pkg_2 --single-version-externally-managed install_data
+[0.970s] running egg_info
+[0.970s] creating ../../build/test_pkg_2/test_pkg_2.egg-info
+[0.980s] writing ../../build/test_pkg_2/test_pkg_2.egg-info/PKG-INFO
+[0.981s] writing dependency_links to ../../build/test_pkg_2/test_pkg_2.egg-info/dependency_links.txt
+[0.981s] writing entry points to ../../build/test_pkg_2/test_pkg_2.egg-info/entry_points.txt
+[0.981s] writing requirements to ../../build/test_pkg_2/test_pkg_2.egg-info/requires.txt
+[0.981s] writing top-level names to ../../build/test_pkg_2/test_pkg_2.egg-info/top_level.txt
+[0.981s] writing manifest file '../../build/test_pkg_2/test_pkg_2.egg-info/SOURCES.txt'
+[1.002s] reading manifest file '../../build/test_pkg_2/test_pkg_2.egg-info/SOURCES.txt'
+[1.003s] writing manifest file '../../build/test_pkg_2/test_pkg_2.egg-info/SOURCES.txt'
+[1.003s] running build
+[1.003s] running build_py
+[1.004s] creating /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build
+[1.004s] creating /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib
+[1.004s] creating /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib/test_pkg_2
+[1.004s] copying test_pkg_2/test_node_2.py -> /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib/test_pkg_2
+[1.004s] copying test_pkg_2/__init__.py -> /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib/test_pkg_2
+[1.004s] running install
+[1.012s] running install_lib
+[1.026s] creating /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2
+[1.026s] copying /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib/test_pkg_2/test_node_2.py -> /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2
+[1.027s] copying /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build/lib/test_pkg_2/__init__.py -> /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2
+[1.027s] byte-compiling /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2/test_node_2.py to test_node_2.cpython-312.pyc
+[1.027s] byte-compiling /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2/__init__.py to __init__.cpython-312.pyc
+[1.027s] running install_data
+[1.028s] creating /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/share/ament_index
+[1.028s] creating /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/share/ament_index/resource_index
+[1.028s] creating /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/share/ament_index/resource_index/packages
+[1.028s] copying resource/test_pkg_2 -> /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/share/ament_index/resource_index/packages
+[1.028s] copying package.xml -> /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/share/test_pkg_2
+[1.028s] running install_egg_info
+[1.042s] Copying ../../build/test_pkg_2/test_pkg_2.egg-info to /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages/test_pkg_2-0.0.0-py3.12.egg-info
+[1.043s] running install_scripts
+[1.134s] Installing test_node_2 script to /home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/test_pkg_2
+[1.134s] writing list of installed files to '/home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/install.log'
+[1.156s] Invoked command in '/home/kj/Desktop/cmput312-card-player-project/src/test_pkg_2' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/kj/Desktop/cmput312-card-player-project/install/test_pkg_2/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/test_pkg_2 build --build-base /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/build install --record /home/kj/Desktop/cmput312-card-player-project/build/test_pkg_2/install.log --install-scripts $base/lib/test_pkg_2 --single-version-externally-managed install_data

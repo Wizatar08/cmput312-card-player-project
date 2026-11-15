@@ -1,0 +1,2 @@
+[console_scripts]
+test_node_1 = test_pkg_1.test_node_1:main

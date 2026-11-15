@@ -1,0 +1,8 @@
+Metadata-Version: 2.1
+Name: test-pkg-1
+Version: 0.0.0
+Summary: Test package for ROS 2
+Maintainer: kj
+Maintainer-email: kjim@ualberta.ca
+License: No licence
+Provides-Extra: test
