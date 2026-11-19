@@ -67,9 +67,9 @@ class CardDetectionNode(Node):
         threshold_image = self.threshold_image(image)
 
     # Convert a regular image to a thresholded image
-    def threshold_image(self, image, scale=0.0):
+    def threshold_image(self, image, scale=0.0, calibrate_brightness=False):
         # Calibrate brightness is not calibrated
-        if self.brightness == -1:
+        if self.brightness == -1 or calibrate_brightness:
             self.calibrate_brightness(image)
 
         # Greyscale and gaussian blur
