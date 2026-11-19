@@ -66,7 +66,7 @@ class CardDetectionNode(Node):
     def detect_cards_from_image(self, image) -> None:
         threshold_image = self.threshold_image(image)
 
-    # Convert 
+    # Convert a regular image to a thresholded image
     def threshold_image(self, image, scale=0.0):
         # Calibrate brightness is not calibrated
         if self.brightness == -1:
