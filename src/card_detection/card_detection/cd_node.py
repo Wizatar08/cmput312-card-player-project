@@ -13,6 +13,25 @@ from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 
+
+class Card:
+
+    def __init__(self):
+        self.rank = []
+        self.suite = []
+        self.image_coordinates = []
+        self.image = None
+
+class CardContour:
+
+    def __init__(self):
+        self.contour = None
+        self.area = None
+        self.perimeter = None
+        self.sides = None
+        self.points = None
+
+
 class CardDetectionNode(Node):
 
     def __init__(self):
@@ -29,8 +48,10 @@ class CardDetectionNode(Node):
         if self.test_image != "":
             path = os.path.expanduser(self.test_image)
             image = cv2.imread(path)
-            threshold_image = self.detect_cards_from_image(image, 0.5)
-            cv2.imshow("Threshold test image", threshold_image)
+            scaled_img = cv2.resize(image, (0,0), fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            cards = self.detect_cards_from_image(scaled_img)
+            for i, c in enumerate(cards):
+                cv2.imshow("Card %d test image" % (i), c.image)
             cv2.waitKey(0)
             cv2.destroyAllWindows()
 
@@ -63,30 +84,31 @@ class CardDetectionNode(Node):
 
     # From a thresholded image, detect all cards from the image
     # TODO: Complete this function
-    def detect_cards_from_image(self, image, scale = 0.0) -> None:
-        threshold_image = self.threshold_image(image, scale)
+    def detect_cards_from_image(self, image) -> None:
+        threshold_image = self.threshold_image(image)
         detailless_image = self.erode_and_dilate(threshold_image)
         contours = self.find_card_shapes(detailless_image)
-        return threshold_image
+
+        card_list = []
+        for c in contours:
+            card_list.append(self.get_card_from_contour(image, c))
+        
+        return card_list
 
     # Convert a regular image to a thresholded image
-    def threshold_image(self, image, scale=0.0, calibrate_brightness=False):
+    def threshold_image(self, image, calibrate_brightness=False):
         # Calibrate brightness is not calibrated
         if self.brightness == -1 or calibrate_brightness:
             self.calibrate_brightness(image)
 
         # Greyscale and gaussian blur
-        if (scale > 0):
-            scaled = cv2.resize(image, (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            greyscale = cv2.cvtColor(scaled, cv2.COLOR_BGR2GRAY)
-        else:
-            greyscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        greyscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         blurred = cv2.GaussianBlur(greyscale, (5, 5), 0)
         _, threshold_image = cv2.threshold(blurred, self.brightness, 255, cv2.THRESH_BINARY)
 
         return threshold_image
 
-    def erode_and_dilate(threshold_image):
+    def erode_and_dilate(self, threshold_image):
         # Erode and dilate
         kernel = np.ones((3, 3), np.uint8)
         eroded_image = cv2.erode(threshold_image, kernel, iterations=5)
@@ -94,7 +116,7 @@ class CardDetectionNode(Node):
         return dilated_image
 
     # USe contouring to find all card shapes
-    def find_card_shapes(self, thresholded_image, max_area = 100000, min_area = 15000):
+    def find_card_shapes(self, thresholded_image, max_area = 100000, min_area = 15000) -> list[CardContour]:
         contours, hierarchy = cv2.findContours(thresholded_image, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
         # contours: The contour objects, hierarchy: How much nesting there is for contours
 
@@ -107,10 +129,60 @@ class CardDetectionNode(Node):
             perimeter = cv2.arcLength(c, True)
             sides = cv2.approxPolyDP(c, 0.02 * perimeter, True)
 
-            if area < max_area and area > min_area and len(sides) == 4 and hierarchy[i][3] == -1:
-                card_contours.append(c)
+            if area < max_area and area > min_area and len(sides) == 4 and hierarchy[0][i][3] == -1:
+                cc = CardContour()
+                cc.contour = c
+                cc.area = area
+                cc.perimeter = perimeter
+                cc.sides = sides
+                cc.points = np.float32(sides)
+                card_contours.append(cc)
 
         return card_contours
+
+    # Find a card from a contour
+    def get_card_from_contour(self, image, card_contour: CardContour, target_width = 250, target_height = 350):
+        card: Card = Card()
+
+        corners = self.order_card_points(card_contour.points)
+        center = np.mean(corners, axis=0)
+
+        card.image_coordinates = (
+            int(round(center[0])),
+            int(round(center[1]))
+        )
+
+        destination = np.array([
+            [0, 0],
+            [target_width - 1, 0],
+            [target_width - 1, target_height - 1],
+            [0, target_height - 1]
+        ], dtype=np.float32)
+
+        transform = cv2.getPerspectiveTransform(corners, destination)
+        card.image = cv2.warpPerspective(
+            image,
+            transform,
+            (target_width, target_height),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(0, 0, 0)
+        )
+
+        return card
+
+    def order_card_points(self, points):
+        points = np.asarray(points, dtype=np.float32).reshape(4, 2)
+
+        total = points.sum(axis=1)
+        difference = points[:, 1] - points[:, 0]
+
+        return np.array([
+            points[np.argmin(total)],        # Top-left
+            points[np.argmin(difference)],   # Top-right
+            points[np.argmax(total)],        # Bottom-right
+            points[np.argmax(difference)]    # Bottom-left
+        ], dtype=np.float32)
 
         
 
