@@ -12,7 +12,13 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
+from ament_index_python.packages import get_package_share_directory
 
+
+RANK_IMAGE_WIDTH = 70
+RANK_IMAGE_HEIGHT = 125
+SUIT_IMAGE_WIDTH = 70
+SUIT_IMAGE_HEIGHT = 100
 
 class Card:
 
@@ -21,6 +27,9 @@ class Card:
         self.suite = []
         self.image_coordinates = []
         self.image = None
+        self.corner_images = [None, None]
+        self.rank_images = [None, None]
+        self.suit_images = [None, None]
 
 class CardContour:
 
@@ -51,7 +60,14 @@ class CardDetectionNode(Node):
             scaled_img = cv2.resize(image, (0,0), fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
             cards = self.detect_cards_from_image(scaled_img)
             for i, c in enumerate(cards):
-                cv2.imshow("Card %d test image" % (i), c.image)
+                if i == 2:
+                    cv2.imshow("Card %d test image corner 1"% (i), c.corner_images[0])
+                    cv2.imshow("Card %d test image corner 2" % (i), c.corner_images[1])
+                    cv2.imshow("Card %d test image rank 1" % (i), c.rank_images[0])
+                    cv2.imshow("Card %d test image rank 2" % (i), c.rank_images[1])
+                    # print(c.rank_images[1].size)
+                    # cv2.imshow("Card %d test image suit 1" % (i), c.suit_images[0])
+                    # cv2.imshow("Card %d test image suit 2" % (i), c.suit_images[1])
             cv2.waitKey(0)
             cv2.destroyAllWindows()
 
@@ -91,7 +107,9 @@ class CardDetectionNode(Node):
 
         card_list = []
         for c in contours:
-            card_list.append(self.get_card_from_contour(image, c))
+            card_obj = self.get_card_from_contour(image, c)
+            card_list.append(card_obj)
+            
         
         return card_list
 
@@ -141,7 +159,7 @@ class CardDetectionNode(Node):
         return card_contours
 
     # Find a card from a contour
-    def get_card_from_contour(self, image, card_contour: CardContour, target_width = 250, target_height = 350):
+    def get_card_from_contour(self, image, card_contour: CardContour, target_width = 200, target_height = 300):
         card: Card = Card()
 
         corners = self.order_card_points(card_contour.points)
@@ -168,6 +186,43 @@ class CardDetectionNode(Node):
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=(0, 0, 0)
         )
+
+        corner_images = [None, None]
+        threshold_corners = [None, None]
+        corner_width, corner_height, scale = 35, 90, 4
+
+        corner_images[0] = cv2.resize(card.image[:corner_height, :corner_width], (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        corner_images[1] = cv2.resize(card.image[-corner_height:, -corner_width:], (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+        for i in range(2):
+            threshold_corners[i] = self.threshold_image(corner_images[i], True)
+            rank_percent = math.floor(corner_height * scale * 0.65)
+
+            # Find rank
+            contours, _ = cv2.findContours(threshold_corners[i][0:rank_percent], cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+            if len(contours) > 0:
+                x_pos, y_pos, width, height = cv2.boundingRect(
+                    sorted(contours, key=cv2.contourArea, reverse=True)[0]
+                )
+                card.rank_images[i] = cv2.resize(
+                    threshold_corners[i][x_pos:x_pos+width , y_pos:y_pos+height],
+                    (RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT), 0, 0
+                )
+
+        for i in range(2):
+            # Find suit
+            contours, _ = cv2.findContours(threshold_corners[i][rank_percent:height], cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+            if len(contours) > 0:
+                x_pos, y_pos, width, height = cv2.boundingRect(
+                    sorted(contours, key=cv2.contourArea, reverse=True)[0]
+                )
+                card.suit_images[i] = cv2.resize(
+                    threshold_corners[i][x_pos:x_pos+width , y_pos:y_pos+height],
+                    (RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT), 0, 0
+                )
+
+
+            card.corner_images = threshold_corners
 
         return card
 

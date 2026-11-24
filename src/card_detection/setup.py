@@ -1,3 +1,4 @@
+import glob
 from setuptools import find_packages, setup
 
 package_name = 'card_detection'
@@ -10,6 +11,10 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        (
+            'share/' + package_name + '/card_images',
+            glob.glob('data/card_images/*.jpg'),
+        ),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
