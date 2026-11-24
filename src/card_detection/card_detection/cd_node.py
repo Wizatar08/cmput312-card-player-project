@@ -29,7 +29,7 @@ class CardDetectionNode(Node):
         if self.test_image != "":
             path = os.path.expanduser(self.test_image)
             image = cv2.imread(path)
-            threshold_image = self.threshold_image(image, 0.5)
+            threshold_image = self.detect_cards_from_image(image, 0.5)
             cv2.imshow("Threshold test image", threshold_image)
             cv2.waitKey(0)
             cv2.destroyAllWindows()
@@ -63,8 +63,11 @@ class CardDetectionNode(Node):
 
     # From a thresholded image, detect all cards from the image
     # TODO: Complete this function
-    def detect_cards_from_image(self, image) -> None:
-        threshold_image = self.threshold_image(image)
+    def detect_cards_from_image(self, image, scale = 0.0) -> None:
+        threshold_image = self.threshold_image(image, scale)
+        detailless_image = self.erode_and_dilate(threshold_image)
+        contours = self.find_card_shapes(detailless_image)
+        return threshold_image
 
     # Convert a regular image to a thresholded image
     def threshold_image(self, image, scale=0.0, calibrate_brightness=False):
@@ -80,9 +83,36 @@ class CardDetectionNode(Node):
             greyscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         blurred = cv2.GaussianBlur(greyscale, (5, 5), 0)
         _, threshold_image = cv2.threshold(blurred, self.brightness, 255, cv2.THRESH_BINARY)
+
         return threshold_image
 
+    def erode_and_dilate(threshold_image):
+        # Erode and dilate
+        kernel = np.ones((3, 3), np.uint8)
+        eroded_image = cv2.erode(threshold_image, kernel, iterations=5)
+        dilated_image = cv2.dilate(eroded_image, kernel, iterations=5)
+        return dilated_image
 
+    # USe contouring to find all card shapes
+    def find_card_shapes(self, thresholded_image, max_area = 100000, min_area = 15000):
+        contours, hierarchy = cv2.findContours(thresholded_image, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+        # contours: The contour objects, hierarchy: How much nesting there is for contours
+
+        if len(contours) == 0:
+            return []
+
+        card_contours = []
+        for i, c in enumerate(contours):
+            area = cv2.contourArea(c)
+            perimeter = cv2.arcLength(c, True)
+            sides = cv2.approxPolyDP(c, 0.02 * perimeter, True)
+
+            if area < max_area and area > min_area and len(sides) == 4 and hierarchy[i][3] == -1:
+                card_contours.append(c)
+
+        return card_contours
+
+        
 
 
 def main():
