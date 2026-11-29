@@ -159,6 +159,8 @@ class GameLogicNode(Node):
             self._next_deal()
         elif self.state == GameState.PLAYER_TURN and self.player.is_busted:
             self._enter_dealer_turn()
+        else:
+            self._enter_player_turn()
 
     def _enter_player_turn(self):
         # TODO: Get Player input (Hit or Stand)
