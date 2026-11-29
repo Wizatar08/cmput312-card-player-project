@@ -31,7 +31,7 @@ class Player():
         self.score += card.value
         if self.score > 21:
             self.is_busted = True
-        elif self.score == 21 and len(self.hand) == 2:
+        elif self.score == 21:
             self.has_blackjack = True
 
 
@@ -166,7 +166,7 @@ class GameLogicNode(Node):
         # TODO: Get Player input (Hit or Stand)
         #       Possibly Requires a New Node
         self.state = GameState.PLAYER_TURN
-        if self._player_has_blackjack():
+        if self.player.has_blackjack:
             self._enter_dealer_turn()
 
     def _enter_dealer_turn(self):
