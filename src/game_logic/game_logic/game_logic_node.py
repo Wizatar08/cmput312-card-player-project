@@ -1,7 +1,7 @@
 import rclpy
 from enum import Enum, auto
 from rclpy.node import Node
-from rclpy.action import Trigger
+from rclpy.action import Trigger, ActionClient
 from cd_node import Card
 from random import randint
 
@@ -136,7 +136,7 @@ class GameLogicNode(Node):
         self.waiting_for_card = target
 
         # TODO: Define a deal card ActionClient to physically deal the card with the robot
-        # Dealing the card recieves no card, 
+        # Dealing the card recieves no card,
         goal = DealCard.Goal(target_player=target)
         self.deal_client.wait_for_server()
         self.deal_client.send_goal_async(goal).add_done_callback(
@@ -162,6 +162,7 @@ class GameLogicNode(Node):
 
     def _enter_player_turn(self):
         # TODO: Get Player input (Hit or Stand)
+        #       Possibly Requires a New Node
         self.state = GameState.PLAYER_TURN
         if self._player_has_blackjack():
             self._enter_dealer_turn()
