@@ -20,16 +20,39 @@ RANK_IMAGE_HEIGHT = 125
 SUIT_IMAGE_WIDTH = 70
 SUIT_IMAGE_HEIGHT = 100
 
+# Max allowed difference (sum of |pixel diff| / 255) before a match is rejected as unknown
+RANK_DIFF_MAX = 2500
+SUIT_DIFF_MAX = 1200
+
+RANK_NAMES = ["Ace", "Two", "Three", "Four", "Five", "Six", "Seven",
+              "Eight", "Nine", "Ten", "Jack", "Queen", "King"]
+SUIT_NAMES = ["Spades", "Hearts", "Diamonds", "Clubs"]
+SUITS_BY_COLOUR = {
+    "red": ["Hearts", "Diamonds"],
+    "black": ["Spades", "Clubs"],
+}
+
+# Card detection uses a "whiteness" score: brightness - SATURATION_WEIGHT * saturation.
+# Card faces are bright and colourless, while tables (grey, wood) and card backs are slightly tinted,
+# so the saturation penalty separates cards from a bright table that brightness alone can't.
+SATURATION_WEIGHT = 8
+# Whiteness threshold = mean + THRESHOLD_STD_DEVIATIONS * std of the image's whiteness
+THRESHOLD_STD_DEVIATIONS = 1.0
+
 class Card:
 
     def __init__(self):
-        self.rank = []
-        self.suite = []
+        self.rank = "Unknown"
+        self.suite = "Unknown"
+        self.rank_diff = float("inf")
+        self.suit_diff = float("inf")
         self.image_coordinates = []
+        self.outline = None  # 4 corner points of the card in the original image (clockwise)
         self.image = None
         self.corner_images = [None, None]
         self.rank_images = [None, None]
         self.suit_images = [None, None]
+        self.symbol_colours = [None, None]  # "red" or "black" for each corner's ink
 
 class CardContour:
 
@@ -49,25 +72,32 @@ class CardDetectionNode(Node):
 
         self.brightness = -1
 
+        # Load the reference rank and suit images
+        self.rank_references, self.suit_references = self.load_reference_images()
+
         # Testing: get an image from path
         test_image_descriptor = ParameterDescriptor(type=ParameterType.PARAMETER_STRING)
         self.declare_parameter('test_image', "", descriptor=test_image_descriptor)
         self.test_image = self.get_parameter('test_image').get_parameter_value().string_value
         self.get_logger().info("Test image: " + self.test_image)
+
+        # Testing: folder to save each card's rank/suit crops to, for making new reference images
+        save_crops_descriptor = ParameterDescriptor(type=ParameterType.PARAMETER_STRING)
+        self.declare_parameter('save_crops_dir', "", descriptor=save_crops_descriptor)
+        self.save_crops_dir = self.get_parameter('save_crops_dir').get_parameter_value().string_value
+
         if self.test_image != "":
             path = os.path.expanduser(self.test_image)
             image = cv2.imread(path)
             scaled_img = cv2.resize(image, (0,0), fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
             cards = self.detect_cards_from_image(scaled_img)
+            if self.save_crops_dir != "":
+                self.save_card_crops(scaled_img, cards, os.path.expanduser(self.save_crops_dir))
+            cv2.imshow("Detected cards", self.draw_cards(scaled_img, cards))
             for i, c in enumerate(cards):
-                if i == 2:
-                    cv2.imshow("Card %d test image corner 1"% (i), c.corner_images[0])
-                    cv2.imshow("Card %d test image corner 2" % (i), c.corner_images[1])
-                    cv2.imshow("Card %d test image rank 1" % (i), c.rank_images[0])
-                    cv2.imshow("Card %d test image rank 2" % (i), c.rank_images[1])
-                    # print(c.rank_images[1].size)
-                    # cv2.imshow("Card %d test image suit 1" % (i), c.suit_images[0])
-                    # cv2.imshow("Card %d test image suit 2" % (i), c.suit_images[1])
+                self.get_logger().info("Card %d at %s: %s of %s (rank diff %.0f, suit diff %.0f)" % (
+                    i, str(c.image_coordinates), c.rank, c.suite, c.rank_diff, c.suit_diff)
+                )
             cv2.waitKey(0)
             cv2.destroyAllWindows()
 
@@ -76,27 +106,91 @@ class CardDetectionNode(Node):
             Image, 'card_detection/receive_image', self.detect_cards_from_msg, 10
         )
 
+    # Save every card's rank and suit crops so good ones can be renamed into new reference images.
+    # Files are named card<number>_corner<0|1>_<rank|suit>_<current guess>.jpg, and overview.jpg
+    # shows which number belongs to which card.
+    def save_card_crops(self, image, cards: list[Card], directory) -> None:
+        os.makedirs(directory, exist_ok=True)
+
+        overview = self.draw_cards(image, cards)
+        for i, card in enumerate(cards):
+            # Card number at the card's first corner, so files can be matched to cards
+            x, y = card.outline[0].astype(int)
+            cv2.putText(overview, "#%d" % i, (x, max(y - 8, 20)), cv2.FONT_HERSHEY_SIMPLEX,
+                        1.0, (255, 0, 255), 3, cv2.LINE_AA)
+
+            for corner in range(2):
+                crops = [("rank", card.rank_images[corner], card.rank),
+                         ("suit", card.suit_images[corner], card.suite)]
+                for kind, crop, guess in crops:
+                    if crop is None:
+                        continue
+                    filename = "card%d_corner%d_%s_%s.jpg" % (i, corner, kind, guess)
+                    cv2.imwrite(os.path.join(directory, filename), crop)
+
+        cv2.imwrite(os.path.join(directory, "overview.jpg"), overview)
+        self.get_logger().info("Saved crops of %d cards to %s" % (len(cards), directory))
+
     def calibrate_brightness(self, image) -> None:
-        # Look at some sample image coordinates and find the average brightness to determine threshold value
+        # Set the threshold just above the image's typical whiteness, so only the whitest regions (card faces) pass
         self.get_logger().info("Starting brightness calibration")
 
-        x_len, y_len = 10, 10
-        pixel_brightness = np.zeros((x_len, y_len))
-        height, width = image.shape[:2]
-        for i in range(x_len):
-            for j in range(y_len):
-                b, g, r = image[math.floor(height * j / y_len), math.floor(width * i / x_len)]
-                pixel_brightness[i, j] = 0.114 * b + 0.587 * g + 0.299 * r # Same conversions as cv2.COLOR_BGR2GRAY
-        avg_brightness = np.mean(pixel_brightness)
+        whiteness = self.whiteness_image(image)
+        threshold = np.mean(whiteness) + THRESHOLD_STD_DEVIATIONS * np.std(whiteness)
 
-        self.get_logger().info("Calibrate brightness complete, average brightness: %d" % (avg_brightness))
-        self.brightness = avg_brightness
+        self.get_logger().info("Calibrate brightness complete, whiteness threshold: %d" % (threshold))
+        self.brightness = threshold
+
+    # Combine brightness and colour: bright, colourless pixels (card faces) score high,
+    # tinted pixels (table, card backs) are pushed down even when they're bright
+    def whiteness_image(self, image):
+        blurred = cv2.GaussianBlur(image, (5, 5), 0)
+        hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+        saturation = hsv[:, :, 1].astype(np.float32)
+        brightness = hsv[:, :, 2].astype(np.float32)
+        whiteness = brightness - SATURATION_WEIGHT * saturation
+        return np.clip(whiteness, 0, 255).astype(np.uint8)
 
     # From a ROS2 message from a topic, get all cards from the image
     def detect_cards_from_msg(self, msg) -> None:
         # Convert message to image again
         frame = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
-        self.detect_cards_from_image(frame)
+        cards = self.detect_cards_from_image(frame)
+        cv2.imshow("Detected cards", self.draw_cards(frame, cards))
+        cv2.waitKey(1)
+
+    # Return a copy of the image with each card outlined and its rank and suit written inside
+    def draw_cards(self, image, cards: list[Card]):
+        output = image.copy()
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale, thickness, padding = 0.7, 2, 4
+
+        for card in cards:
+            if card.outline is None:
+                continue
+            known = card.rank != "Unknown" and card.suite != "Unknown"
+            colour = (0, 200, 0) if known else (0, 0, 255)  # Green if fully identified, red otherwise
+            cv2.polylines(output, [card.outline.astype(np.int32)], True, colour, 3)
+
+            # Two centred lines of text, e.g. "Seven" / "of Clubs", on a dark background so they stay readable
+            lines = [card.rank, "of " + card.suite]
+            sizes = [cv2.getTextSize(line, font, font_scale, thickness)[0] for line in lines]
+            line_height = max(h for _, h in sizes) + 2 * padding
+            total_height = line_height * len(lines)
+            center_x, center_y = card.image_coordinates
+            top = center_y - total_height // 2
+
+            box_width = max(w for w, _ in sizes) + 2 * padding
+            cv2.rectangle(output,
+                          (center_x - box_width // 2, top),
+                          (center_x + box_width // 2, top + total_height),
+                          (0, 0, 0), cv2.FILLED)
+            for k, (line, (w, h)) in enumerate(zip(lines, sizes)):
+                baseline_y = top + k * line_height + padding + h
+                cv2.putText(output, line, (center_x - w // 2, baseline_y),
+                            font, font_scale, colour, thickness, cv2.LINE_AA)
+
+        return output
 
     # From a thresholded image, detect all cards from the image
     # TODO: Complete this function
@@ -108,9 +202,9 @@ class CardDetectionNode(Node):
         card_list = []
         for c in contours:
             card_obj = self.get_card_from_contour(image, c)
+            self.match_card(card_obj)
             card_list.append(card_obj)
-            
-        
+
         return card_list
 
     # Convert a regular image to a thresholded image
@@ -119,18 +213,18 @@ class CardDetectionNode(Node):
         if self.brightness == -1 or calibrate_brightness:
             self.calibrate_brightness(image)
 
-        # Greyscale and gaussian blur
-        greyscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        blurred = cv2.GaussianBlur(greyscale, (5, 5), 0)
-        _, threshold_image = cv2.threshold(blurred, self.brightness, 255, cv2.THRESH_BINARY)
+        # Threshold on whiteness (brightness with a colour penalty) instead of plain greyscale
+        whiteness = self.whiteness_image(image)
+        _, threshold_image = cv2.threshold(whiteness, self.brightness, 255, cv2.THRESH_BINARY)
 
         return threshold_image
 
-    def erode_and_dilate(self, threshold_image):
+    # 1 iteration removes speckles; more than that eats away card shapes (5 lost most cards in testing)
+    def erode_and_dilate(self, threshold_image, iterations=1):
         # Erode and dilate
         kernel = np.ones((3, 3), np.uint8)
-        eroded_image = cv2.erode(threshold_image, kernel, iterations=5)
-        dilated_image = cv2.dilate(eroded_image, kernel, iterations=5)
+        eroded_image = cv2.erode(threshold_image, kernel, iterations=iterations)
+        dilated_image = cv2.dilate(eroded_image, kernel, iterations=iterations)
         return dilated_image
 
     # USe contouring to find all card shapes
@@ -159,10 +253,11 @@ class CardDetectionNode(Node):
         return card_contours
 
     # Find a card from a contour
-    def get_card_from_contour(self, image, card_contour: CardContour, target_width = 200, target_height = 300):
+    def get_card_from_contour(self, image, card_contour: CardContour, target_width = 500, target_height = 750):
         card: Card = Card()
 
         corners = self.order_card_points(card_contour.points)
+        card.outline = corners
         center = np.mean(corners, axis=0)
 
         card.image_coordinates = (
@@ -189,55 +284,179 @@ class CardDetectionNode(Node):
 
         corner_images = [None, None]
         threshold_corners = [None, None]
-        corner_width, corner_height, scale = 35, 90, 4
+        corner_width, corner_height, scale = 88, 225, 1
 
         corner_images[0] = cv2.resize(card.image[:corner_height, :corner_width], (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        corner_images[1] = cv2.resize(card.image[-corner_height:, -corner_width:], (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        # The bottom-right corner is upside down, rotate it so it matches the top-left corner
+        corner_images[1] = cv2.resize(
+            cv2.rotate(card.image[-corner_height:, -corner_width:], cv2.ROTATE_180),
+            (0,0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA
+        )
 
         for i in range(2):
-            threshold_corners[i] = self.threshold_image(corner_images[i], True)
-            rank_percent = math.floor(corner_height * scale * 0.65)
+            # Inverted Otsu threshold: symbols become white on black like the reference images.
+            # (Done locally so the whole-image brightness calibration isn't overwritten.)
+            greyscale = cv2.cvtColor(corner_images[i], cv2.COLOR_BGR2GRAY)
+            blurred = cv2.GaussianBlur(greyscale, (5, 5), 0)
+            _, threshold_corners[i] = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
-            # Find rank
-            contours, _ = cv2.findContours(threshold_corners[i][0:rank_percent], cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-            if len(contours) > 0:
-                x_pos, y_pos, width, height = cv2.boundingRect(
-                    sorted(contours, key=cv2.contourArea, reverse=True)[0]
-                )
-                card.rank_images[i] = cv2.resize(
-                    threshold_corners[i][x_pos:x_pos+width , y_pos:y_pos+height],
-                    (RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT), 0, 0
-                )
+            card.symbol_colours[i] = self.find_symbol_colour(corner_images[i], threshold_corners[i])
 
-        for i in range(2):
-            # Find suit
-            contours, _ = cv2.findContours(threshold_corners[i][rank_percent:height], cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-            if len(contours) > 0:
-                x_pos, y_pos, width, height = cv2.boundingRect(
-                    sorted(contours, key=cv2.contourArea, reverse=True)[0]
-                )
-                card.suit_images[i] = cv2.resize(
-                    threshold_corners[i][x_pos:x_pos+width , y_pos:y_pos+height],
-                    (RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT), 0, 0
-                )
+            # Split at the empty band between rank and suit (a fixed split cut through the suit symbol)
+            rank_split = self.find_rank_suit_split(threshold_corners[i])
+            card.rank_images[i] = self.extract_symbol(
+                threshold_corners[i][:rank_split], RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT, merge_blobs=True
+            )
+            card.suit_images[i] = self.extract_symbol(
+                threshold_corners[i][rank_split:], SUIT_IMAGE_WIDTH, SUIT_IMAGE_HEIGHT
+            )
 
-
-            card.corner_images = threshold_corners
+        card.corner_images = threshold_corners
 
         return card
 
+    # Find the row to split a thresholded corner into rank (above) and suit (below):
+    # the middle of the longest run of empty rows between them
+    def find_rank_suit_split(self, corner, search_start=0.3, search_end=0.85, default=0.65):
+        height, width = corner.shape[:2]
+        # Only look at the left part where the index is printed: skip the card's edge, and stop before
+        # the right side where large centre pips / face card frames reach in and fill every row
+        inner = corner[:, int(width * 0.08):int(width * 0.65)]
+        filled = np.count_nonzero(inner, axis=1) > 0.02 * inner.shape[1]
+
+        best_length, best_split = 0, int(height * default)
+        run_start = None
+        for y in range(int(height * search_start), int(height * search_end) + 1):
+            is_empty = y < int(height * search_end) and not filled[y]
+            if is_empty and run_start is None:
+                run_start = y
+            elif not is_empty and run_start is not None:
+                if y - run_start > best_length:
+                    best_length, best_split = y - run_start, (run_start + y) // 2
+                run_start = None
+        return best_split
+
+    # Decide whether a corner's symbols are printed in red or black ink
+    def find_symbol_colour(self, corner_image, threshold_corner, red_fraction=0.3):
+        ink = threshold_corner > 0
+        if np.count_nonzero(ink) == 0:
+            return None
+        hsv = cv2.cvtColor(corner_image, cv2.COLOR_BGR2HSV)
+        hue, saturation = hsv[:, :, 0][ink], hsv[:, :, 1][ink]
+        # OpenCV hue is 0-179, red wraps around both ends
+        is_red = ((hue < 10) | (hue > 160)) & (saturation > 80)
+        return "red" if np.count_nonzero(is_red) / is_red.size > red_fraction else "black"
+
+    # Crop the largest white blob out of a thresholded region and resize it to the reference size.
+    # merge_blobs joins blobs beside the largest one (needed for the two digits of "10").
+    def extract_symbol(self, region, width, height, merge_blobs=False):
+        contours, _ = cv2.findContours(region, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        region_h, region_w = region.shape[:2]
+
+        # Ignore blobs touching the edge of the region (card border, pieces of the large centre pips)
+        def touches_edge(c):
+            x, y, w, h = cv2.boundingRect(c)
+            return x <= 1 or y <= 1 or x + w >= region_w - 1 or y + h >= region_h - 1
+        inner = [c for c in contours if not touches_edge(c)]
+        contours = inner if len(inner) > 0 else contours
+        if len(contours) == 0:
+            return None
+
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
+        largest = contours[0]
+        if cv2.contourArea(largest) <= 0:
+            return None
+        kept = [largest]
+        if merge_blobs:
+            _, ly, _, lh = cv2.boundingRect(largest)
+            for c in contours[1:]:
+                _, y, _, h = cv2.boundingRect(c)
+                overlap = min(ly + lh, y + h) - max(ly, y)
+                if cv2.contourArea(c) > 0.3 * cv2.contourArea(largest) and overlap > 0.5 * lh:
+                    kept.append(c)
+
+        x_pos, y_pos, w, h = cv2.boundingRect(np.vstack(kept))
+        return cv2.resize(region[y_pos:y_pos+h, x_pos:x_pos+w], (width, height), interpolation=cv2.INTER_NEAREST)
+
+    # Load the reference rank and suit images from the installed card_images folder
+    def load_reference_images(self):
+        image_dir = os.path.join(get_package_share_directory('card_detection'), 'card_images')
+
+        def load(names, width, height):
+            references = {}
+            for name in names:
+                path = os.path.join(image_dir, name + ".jpg")
+                image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+                if image is None:
+                    self.get_logger().warn("Could not load reference image: " + path)
+                    continue
+                image = cv2.resize(image, (width, height))
+                # Re-binarize since the jpgs have compression artifacts
+                _, image = cv2.threshold(image, 127, 255, cv2.THRESH_BINARY)
+                references[name] = image
+            return references
+
+        ranks = load(RANK_NAMES, RANK_IMAGE_WIDTH, RANK_IMAGE_HEIGHT)
+        suits = load(SUIT_NAMES, SUIT_IMAGE_WIDTH, SUIT_IMAGE_HEIGHT)
+        self.get_logger().info("Loaded %d rank and %d suit reference images" % (len(ranks), len(suits)))
+        return ranks, suits
+
+    # Find the reference image with the smallest pixel difference to the given image
+    def best_match(self, image, references):
+        best_name, best_diff = "Unknown", float("inf")
+        if image is None:
+            return best_name, best_diff
+        for name, reference in references.items():
+            diff = np.sum(cv2.absdiff(image, reference)) / 255
+            if diff < best_diff:
+                best_name, best_diff = name, diff
+        return best_name, best_diff
+
+    # Compare both corners of the card against the references and keep the best rank and suit
+    def match_card(self, card: Card) -> None:
+        for i in range(2):
+            rank, rank_diff = self.best_match(card.rank_images[i], self.rank_references)
+            if rank_diff < card.rank_diff:
+                card.rank, card.rank_diff = rank, rank_diff
+
+            # Only compare against suits of the ink's colour (red: Hearts/Diamonds, black: Spades/Clubs)
+            suit_references = self.suit_references
+            if card.symbol_colours[i] in SUITS_BY_COLOUR:
+                allowed = SUITS_BY_COLOUR[card.symbol_colours[i]]
+                suit_references = {name: ref for name, ref in self.suit_references.items() if name in allowed}
+            suit, suit_diff = self.best_match(card.suit_images[i], suit_references)
+            if suit_diff < card.suit_diff:
+                card.suite, card.suit_diff = suit, suit_diff
+
+        if card.rank_diff > RANK_DIFF_MAX:
+            card.rank = "Unknown"
+        if card.suit_diff > SUIT_DIFF_MAX:
+            card.suite = "Unknown"
+
+    # Order the 4 corners clockwise as the card's top-left, top-right, bottom-right, bottom-left,
+    # where the card's "top" is always a short edge. A sideways card is therefore rotated upright
+    # by the warp instead of being squashed. (Which short edge becomes the top doesn't matter,
+    # since both index corners are read and the bottom one is rotated 180 degrees.)
     def order_card_points(self, points):
         points = np.asarray(points, dtype=np.float32).reshape(4, 2)
 
-        total = points.sum(axis=1)
-        difference = points[:, 1] - points[:, 0]
+        # Sort clockwise by angle around the centre (image y points down, so increasing angle is clockwise).
+        # Unlike the x+y / y-x trick, this still works when the card is rotated ~45 degrees.
+        center = points.mean(axis=0)
+        angles = np.arctan2(points[:, 1] - center[1], points[:, 0] - center[0])
+        points = points[np.argsort(angles)]
 
-        return np.array([
-            points[np.argmin(total)],        # Top-left
-            points[np.argmin(difference)],   # Top-right
-            points[np.argmax(total)],        # Bottom-right
-            points[np.argmax(difference)]    # Bottom-left
-        ], dtype=np.float32)
+        # Start from the corner closest to the image's top-left to keep upright cards unchanged
+        points = np.roll(points, -int(np.argmin(points.sum(axis=1))), axis=0)
+
+        # If the first edge is the long one, the card is sideways: shift the start by one corner
+        # so the first edge (which maps to the warped image's top) is a short edge
+        first_edge = np.linalg.norm(points[1] - points[0])
+        second_edge = np.linalg.norm(points[2] - points[1])
+        if first_edge > second_edge:
+            points = np.roll(points, -1, axis=0)
+
+        return points.astype(np.float32)
 
         
 
