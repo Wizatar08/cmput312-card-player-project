@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>test_pkg_1</name>
+  <name>game_logic</name>
   <version>0.0.0</version>
   <description>Test package for ROS 2</description>
   <maintainer email="kjim@ualberta.ca">kj</maintainer>

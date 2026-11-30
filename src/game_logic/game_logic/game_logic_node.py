@@ -2,7 +2,7 @@ import rclpy
 from enum import Enum, auto
 from rclpy.node import Node
 from rclpy.action import Trigger, ActionClient
-from cd_node import Card
+from card_detection.cd_node import Card
 from random import randint
 
 class Player():
@@ -127,7 +127,7 @@ class GameLogicNode(Node):
         self._next_deal() 
 
     def _next_deal(self):
-        if not self_deal_queue: # deal queue is empty for start of round
+        if not self.deal_queue: # deal queue is empty for start of round
             self._enter_player_turn()
         else:
             self._request_deal(self.deal_queue.pop(0))
