@@ -1,0 +1,14 @@
+# DealCard.action
+
+# --- Goal ---
+# TODO: implement uint8 target player id
+string target
+bool face_up
+
+---
+# --- Result ---
+bool success
+
+---
+# --- Feedback ---
+string current_phase # "flipping", "visual servoing", etc

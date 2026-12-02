@@ -3,7 +3,7 @@ from enum import Enum, auto
 from rclpy.node import Node
 from rclpy.action import Trigger, ActionClient
 from card_detection.cd_node import Card
-from random import randint
+from custom_actions.action import DealCard
 
 class Player():
     player_id_counter = 0
