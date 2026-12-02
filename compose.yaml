@@ -1,0 +1,16 @@
+services:
+  ros2:
+    image: osrf/ros:lyrical-desktop
+    container_name: ros2_lyrical
+    stdin_open: true
+    tty: true
+    init: true
+    network_mode: host
+    ipc: host
+    working_dir: /ros2_ws
+    user: "${UID}:${GID}"
+    volumes:
+      - .:/ros2_ws
+    environment:
+      - ROS_DOMAIN_ID=0
+    command: bash
