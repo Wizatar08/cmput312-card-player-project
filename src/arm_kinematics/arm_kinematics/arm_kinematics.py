@@ -1,3 +1,4 @@
+import argparse
 import rclpy
 import asyncio
 import threading
@@ -5,6 +6,7 @@ import moteus
 import numpy as np
 import math
 from rclpy.node import Node
+from rclpy.utilities import remove_ros_args
 from geometry_msgs.msg import Point, Vector3
 
 class ArmKinematics(Node):
@@ -36,11 +38,22 @@ class ArmKinematics(Node):
             Vector3, 'arm_kinematics/set_joint_angles', self.on_set_joint_angles, 10
         )
 
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--joint1', type=finite_float, metavar='DEG',
+                            help='on startup, move only joint 1 to this angle in degrees')
+        args = parser.parse_args(remove_ros_args()[1:])
+
         self.controllers = []
         self.transport = None
         self._target_deg = None      # commanded joint angles, None = motors stopped
         self._current_deg = None     # last measured joint angles
         self._running = True
+
+        # Must be set before the control loop starts, so joints 2 and 3 are never polled
+        joint1_deg = args.joint1
+        if joint1_deg is not None:
+            self.get_logger().info(f'Moving only joint 1 to {joint1_deg:.1f} deg')
+            self.set_joint1_target(joint1_deg)
 
         # run control loop for the moteus (needs an async function)
         self._loop = asyncio.new_event_loop()
@@ -84,6 +97,7 @@ class ArmKinematics(Node):
                         query=True,
                     )
                     for i, c in enumerate(self.controllers)
+                    if target[i] is not None    # None = leave this joint alone
                 ]
 
             try:
@@ -109,6 +123,10 @@ class ArmKinematics(Node):
     def set_joint_targets(self, q_deg):
         """Command the arm to the given joint angles (degrees)."""
         self._target_deg = np.array(q_deg, dtype=float)
+
+    def set_joint1_target(self, q1_deg: float):
+        """Command only joint 1 (degrees); joints 2 and 3 are sent no position commands."""
+        self._target_deg = (float(q1_deg), None, None)
 
     def destroy_node(self):
         # Stop the control loop (which sends a final stop to the motors)
@@ -225,7 +243,15 @@ class ArmKinematics(Node):
         return self.get_position(q1, q2, q3)
 
 
+def finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError('must be a finite number')
+    return value
+
+
 def main():
+
     rclpy.init()
     node = ArmKinematics()
     try:
