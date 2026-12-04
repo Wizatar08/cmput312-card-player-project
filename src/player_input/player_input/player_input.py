@@ -16,8 +16,14 @@ class PlayerInput(Node):
     def __init__(self):
         super().__init__('player_input')
         self.player_clients = {
-            'h': self.create_client(Trigger, '/player_hit'),
-            's': self.create_client(Trigger, '/player_stand'),
+            'h': (
+                self.create_client(Trigger, '/player_hit'),
+                self._on_hit_response
+            ),
+            's': (
+                self.create_client(Trigger, '/player_stand'),
+                self._on_stand_response
+            )
         }
         self.trigger = threading.Event()
         self.create_subscription(
@@ -26,7 +32,48 @@ class PlayerInput(Node):
         self.create_service(
             Trigger, 'player_input/prompt', self.on_prompt
         )
-        threading.Thread(target=self.worker, daemon=True).start()
+
+        self.is_active = True
+
+        self.worker_thread = threading.Thread(
+            target=self.worker, daemon=True
+        )
+        self.worker_thread.start()
+
+    # --- Helpers --- #
+
+    def _on_hit_response(self, future):
+        try:
+            future.result()
+        except Exception as e:
+            self.get_logger().error(f'Hit service call failed: {e}')
+
+    def _on_stand_response(self, future):
+        try:
+            future.result()
+        except Exception as e:
+            self.get_logger().error(f'Stand service call failed: {e}')
+
+    # --- Worker thread --- #
+
+    def worker(self):
+        while rclpy.ok() and self.is_active:
+            if not self.trigger.wait(timeout=0.5):
+                continue
+            self.trigger.clear()
+            try:
+                line = input('> ').strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return
+            cli, callback = self.player_clients[line]
+            if cli.wait_for_service(timeout_sec=1.0):
+                cli.call_async(
+                        Trigger.Request()
+                ).add_done_callback(callback)
+            else:
+                print(f'command {line} unavailable')
+
+    # --- Callbacks --- #
 
     def on_show(self, msg):                       # print trigger
         print(f'{msg.data}')
@@ -35,22 +82,6 @@ class PlayerInput(Node):
         self.trigger.set()
         resp.success = True
         return resp
-
-    def worker(self):
-        while rclpy.ok():
-            if not self.trigger.wait(timeout=0.5):
-                continue
-            self.trigger.clear()
-            try:
-                line = input('> ').strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                return
-            c = self.player_clients[line]
-            if c.wait_for_service(timeout_sec=1.0):
-                c.call_async(Trigger.Request()).add_done_callback(
-                    lambda f: print(f'  -> success={f.result().success}'))
-            else:
-                print(f'command {line} unavailable')
 
 
 def main():
