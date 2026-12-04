@@ -24,8 +24,10 @@ class ArmKinematics(Node):
     JOINT_OFFSETS_DEG = (0.0, 0.0, 0.0)
 
     CONTROL_PERIOD_S = 0.02     # 50 Hz; must be faster than the moteus watchdog timeout
-    VELOCITY_LIMIT = 0.5        # rev/s (motor side)
-    ACCEL_LIMIT = 1.0           # rev/s^2 (motor side)
+    # Motion limits at the joint; lower = slower, gentler moves.
+    # moteus plans a smooth trajectory to each new target using these.
+    JOINT_VELOCITY_LIMIT_DEG_S = 30.0     # deg/s
+    JOINT_ACCEL_LIMIT_DEG_S2 = 60.0       # deg/s^2
     MAXIMUM_TORQUE = 1.0        # Nm
 
     def __init__(self):
@@ -48,6 +50,7 @@ class ArmKinematics(Node):
         self._target_deg = None      # commanded joint angles, None = motors stopped
         self._current_deg = None     # last measured joint angles
         self._running = True
+        self.get_logger().info("Starting arm_kinematics with no target position")
 
         # Must be set before the control loop starts, so joints 2 and 3 are never polled
         joint1_deg = args.joint1
@@ -65,6 +68,10 @@ class ArmKinematics(Node):
 
     def _joint_deg_to_motor_rev(self, i: int, deg: float) -> float:
         return (deg - self.JOINT_OFFSETS_DEG[i]) / 360.0 * self.GEAR_RATIOS[i]
+
+    def _joint_deg_to_motor_rev_delta(self, i: int, deg: float) -> float:
+        """Convert a joint rate (deg/s or deg/s^2) to motor rev units (no offset)."""
+        return abs(deg) / 360.0 * self.GEAR_RATIOS[i]
 
     def _motor_rev_to_joint_deg(self, i: int, rev: float) -> float:
         return rev / self.GEAR_RATIOS[i] * 360.0 + self.JOINT_OFFSETS_DEG[i]
@@ -91,8 +98,10 @@ class ArmKinematics(Node):
                     c.make_position(
                         position=self._joint_deg_to_motor_rev(i, target[i]),
                         velocity=0.0,
-                        velocity_limit=self.VELOCITY_LIMIT,
-                        accel_limit=self.ACCEL_LIMIT,
+                        velocity_limit=self._joint_deg_to_motor_rev_delta(
+                            i, self.JOINT_VELOCITY_LIMIT_DEG_S),
+                        accel_limit=self._joint_deg_to_motor_rev_delta(
+                            i, self.JOINT_ACCEL_LIMIT_DEG_S2),
                         maximum_torque=self.MAXIMUM_TORQUE,
                         query=True,
                     )

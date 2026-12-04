@@ -17,3 +17,14 @@ When making changes: you will need to rebuild executables and refresh the enviro
 Card Detection Node
 Run with: `ros2 run card_detection cd_node`
 For testing images, run: `ros2 run card_detection cd_node --ros-args -p test_image:="<image path>"`
+
+Arm Kinematics Node
+
+Motor IDs are 1, 2, and 3 for the base motor, middle motor, and top motor, respectively
+
+Set 0 angle for arms:
+`x>d cfg-set-output 0`
+`x>conf write`
+Replace x with the motor id
+
+Open the motor GUI with: `tview`
