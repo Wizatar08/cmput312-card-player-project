@@ -5,6 +5,10 @@ from rclpy.action import Trigger, ActionClient
 from card_detection.cd_node import Card
 from custom_actions.action import DealCard
 
+# TODO: Set this at runtime
+PLAYER_COUNT = 1
+
+
 class Player():
     player_id_counter = 0
 
@@ -38,8 +42,13 @@ class Player():
 class Dealer(Player):
     def __init__(self):
         super().__init__()
-        self.id=0
+        self.id = 0
         self.is_dealer = True
+
+    def should_hit(self, scores):
+        # Dealer hits on 16 or less, stands on 17 or more
+        # Dealer stops hitting if they have the largest score
+        return self.score < 17 or not (self.score > max(scores))
 
 
 class GameState(Enum):
@@ -58,16 +67,16 @@ class GameLogicNode(Node):
         self.state = GameState.IDLE
         # TODO: Implement multiple players
         self.player = Player()
+        self.scores = [0 for _ in range(PLAYER_COUNT)]
         self.dealer = Dealer()
 
         # TODO: refactor into player ID system
-        # Is 'player', 'dealer', or None 
-        self.waiting_for_card = None 
+        # Is 'player', 'dealer', or None
+        self.waiting_for_card = None
 
         # Action client (to deal the cards)
         self.deal_client = ActionClient(self, DealCard, 'deal_card')
         self.deal_queue = []
-
 
         self.create_service(Trigger, '/start_game',   self.on_start_game)
         self.create_service(Trigger, '/player_hit',   self.on_hit)
@@ -91,14 +100,19 @@ class GameLogicNode(Node):
             self.get_logger().warn(f'Unexpected card seen: {card.rank}')
             return
         # Assume card is for dealer unless otherwise specified
-        (self.player_hand if self.waiting_for_card == 'player'
-         else self.dealer_hand).append(card)
+        (self.player if self.waiting_for_card == 'player'
+         else self.dealer).add_card(card)
+
+        # update scores
+        self.scores[self.player.id] = self.player.score
+
+        # reset for next card
         self.waiting_for_card = None
         self._advance_after_deal()
-    
+
     def on_hit(self, req, resp):
         if self.state != GameState.PLAYER_TURN:
-            resp.success = False 
+            resp.success = False
             return resp
         self._request_deal('player')
         resp.success = True
@@ -123,11 +137,14 @@ class GameLogicNode(Node):
         self.player.clear_hand()
         self.dealer.clear_hand()
         # TODO: Populate based on # of players
+        # half_deal_queue = [i for i in range(PLAYER_COUNT + 1)]
+        # self.deal_queue = half_deal_queue + half_deal_queue
         self.deal_queue = ['player', 'dealer', 'player', 'dealer']
-        self._next_deal() 
+        self._next_deal()
 
     def _next_deal(self):
-        if not self.deal_queue: # deal queue is empty for start of round
+        # deal queue is empty for start of round
+        if not self.deal_queue:
             self._enter_player_turn()
         else:
             self._request_deal(self.deal_queue.pop(0))
@@ -135,7 +152,6 @@ class GameLogicNode(Node):
     def _request_deal(self, target):
         self.waiting_for_card = target
 
-        # TODO: Define a deal card ActionClient to physically deal the card with the robot
         # Dealing the card recieves no card,
         goal = DealCard.Goal(target_player=target)
         self.deal_client.wait_for_server()
@@ -145,7 +161,8 @@ class GameLogicNode(Node):
     def _on_deal_goal_response(self, future):
         gh = future.result()
         if not gh.accepted:
-            self._enter_fault('deal rejected'); return
+            self._enter_fault('deal rejected')
+            return
         gh.get_result_async().add_done_callback(self._on_deal_result)
 
     def _on_deal_result(self, future):
@@ -163,8 +180,7 @@ class GameLogicNode(Node):
             self._enter_player_turn()
 
     def _enter_player_turn(self):
-        # TODO: Get Player input (Hit or Stand)
-        #       Possibly Requires a New Node
+        # TODO: Add Player Input Logic using Player Input Node
         self.state = GameState.PLAYER_TURN
         if self.player.has_blackjack:
             self._enter_dealer_turn()
@@ -174,8 +190,7 @@ class GameLogicNode(Node):
         self._dealer_step()
 
     def _dealer_step(self):
-        # TODO: Implement _dealer_should_hit()
-        if self._dealer_should_hit():
+        if self.dealer.should_hit(self.scores):
             self._request_deal('dealer')
         else:
             self._enter_evaluating()
