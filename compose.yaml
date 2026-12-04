@@ -8,7 +8,7 @@ services:
     network_mode: host
     ipc: host
     working_dir: /ros2_ws
-    user: "${UID}:${GID}"
+    user: "1000:1000"
     volumes:
       - .:/ros2_ws
     environment:
