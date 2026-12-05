@@ -1,9 +1,11 @@
 import rclpy
 from rclpy.node import Node
+import time
 
-from std_msgs.msg import String, Int32MultiArray
+from std_msgs.msg import Int32MultiArray
 from serial import Serial
 
+STARTUP_MSG = "Starting board"
 
 class PanTiltController(Node):
 
@@ -13,7 +15,6 @@ class PanTiltController(Node):
         self.max_freq = 1000
 
         self._serial_message = b"0 0\r\n"
-        self._thread = threading.Thread(target=self._thread_loop, daemon=True)
         self._init_serial()
 
         self.move_sub = self.create_subscription(

@@ -26,6 +26,7 @@ setup(
     entry_points={
         'console_scripts': [
             'pt_node = pt_controller.pt_node:main',
+            'test_pt = pt_controller.test_pt:main',
         ],
     },
 )
