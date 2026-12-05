@@ -25,7 +25,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'arm_kinematics = arm_kinematics.arm_kinematics:main'
+            'arm_kinematics = arm_kinematics.arm_kinematics:main',
+            'arm_kinematics2dof = arm_kinematics.arm_kinematics2dof:main',
         ],
     },
 )
