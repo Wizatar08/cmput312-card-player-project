@@ -40,6 +40,9 @@ SATURATION_WEIGHT = 8
 # Whiteness threshold = mean + THRESHOLD_STD_DEVIATIONS * std of the image's whiteness
 THRESHOLD_STD_DEVIATIONS = 1.0
 
+# Numebr of times an image is captured before recalibration
+MAX_IMAGES_BEFORE_RECALIBRATION = 30
+
 class Card:
 
     def __init__(self):
@@ -73,6 +76,7 @@ class CardDetectionNode(Node):
         self.bridge = CvBridge()
 
         self.brightness = -1
+        self.images_since_recalibration = 0
 
         # Load the reference rank and suit images
         self.rank_references, self.suit_references = self.load_reference_images()
@@ -174,6 +178,7 @@ class CardDetectionNode(Node):
         result_msg = self.bridge.cv2_to_imgmsg(final_image_result, encoding='bgr8')
         result_msg.header = msg.header
         self.publisher.publish(result_msg)
+        self.images_since_recalibration += 1
 
     # Median depth over the pixels inside the card's outline. The median ignores the odd bad pixel,
     # and pixels with no depth reading (0) are skipped. Returns None if the card has no valid depth.
@@ -240,8 +245,9 @@ class CardDetectionNode(Node):
     # Convert a regular image to a thresholded image
     def threshold_image(self, image, calibrate_brightness=False):
         # Calibrate brightness is not calibrated
-        if self.brightness == -1 or calibrate_brightness:
+        if self.brightness == -1 or calibrate_brightness or self.images_since_recalibration >= MAX_IMAGES_BEFORE_RECALIBRATION:
             self.calibrate_brightness(image)
+            self.images_since_recalibration = 0
 
         # Threshold on whiteness (brightness with a colour penalty) instead of plain greyscale
         whiteness = self.whiteness_image(image)
