@@ -10,6 +10,7 @@ import numpy as np
 import math
 from rclpy.node import Node
 from sensor_msgs.msg import Image
+from message_filters import Subscriber, ApproximateTimeSynchronizer
 from cv_bridge import CvBridge
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from ament_index_python.packages import get_package_share_directory
@@ -48,6 +49,7 @@ class Card:
         self.suit_diff = float("inf")
         self.image_coordinates = []
         self.outline = None  # 4 corner points of the card in the original image (clockwise)
+        self.distance = None  # Distance from the camera in metres (depth along the optical axis), None if unknown
         self.image = None
         self.corner_images = [None, None]
         self.rank_images = [None, None]
@@ -101,9 +103,16 @@ class CardDetectionNode(Node):
             cv2.waitKey(0)
             cv2.destroyAllWindows()
 
-        # Make a subscriber to the visual_servoing/receive_image topic
-        self.subscription = self.create_subscription(
-            Image, 'card_detection/receive_image', self.detect_cards_from_msg, 10
+        # Subscribe to the colour and aligned depth images from the camera node, paired up by timestamp
+        # (the camera gives both the same stamp, the small slop is just a safety margin)
+        self.image_subscription = Subscriber(self, Image, 'card_detection/receive_image')
+        self.depth_subscription = Subscriber(self, Image, 'card_detection/receive_depth')
+        self.synchronizer = ApproximateTimeSynchronizer(
+            [self.image_subscription, self.depth_subscription], queue_size=10, slop=0.01
+        )
+        self.synchronizer.registerCallback(self.detect_cards_from_msg)
+        self.publisher = self.create_publisher(
+            Image, 'card_detection/image_save', 10
         )
 
     # Save every card's rank and suit crops so good ones can be renamed into new reference images.
@@ -151,13 +160,32 @@ class CardDetectionNode(Node):
         whiteness = brightness - SATURATION_WEIGHT * saturation
         return np.clip(whiteness, 0, 255).astype(np.uint8)
 
-    # From a ROS2 message from a topic, get all cards from the image
-    def detect_cards_from_msg(self, msg) -> None:
-        # Convert message to image again
+    # From a colour image and its aligned depth image (metres), get all cards and their distances
+    def detect_cards_from_msg(self, msg, depth_msg) -> None:
+        # Convert messages to images again
         frame = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+        depth = self.bridge.imgmsg_to_cv2(depth_msg, '32FC1')
         cards = self.detect_cards_from_image(frame)
-        cv2.imshow("Detected cards", self.draw_cards(frame, cards))
-        cv2.waitKey(1)
+        for card in cards:
+            card.distance = self.find_card_distance(depth, card)
+        final_image_result = self.draw_cards(frame, cards)
+
+        # Send the labelled image out to be displayed (keeps the original image's stamp/frame)
+        result_msg = self.bridge.cv2_to_imgmsg(final_image_result, encoding='bgr8')
+        result_msg.header = msg.header
+        self.publisher.publish(result_msg)
+
+    # Median depth over the pixels inside the card's outline. The median ignores the odd bad pixel,
+    # and pixels with no depth reading (0) are skipped. Returns None if the card has no valid depth.
+    def find_card_distance(self, depth, card: Card):
+        if card.outline is None:
+            return None
+        mask = np.zeros(depth.shape[:2], dtype=np.uint8)
+        cv2.fillPoly(mask, [card.outline.astype(np.int32)], 255)
+        values = depth[(mask > 0) & (depth > 0) & np.isfinite(depth)]
+        if values.size == 0:
+            return None
+        return float(np.median(values))
 
     # Return a copy of the image with each card outlined and its rank and suit written inside
     def draw_cards(self, image, cards: list[Card]):
@@ -174,6 +202,8 @@ class CardDetectionNode(Node):
 
             # Two centred lines of text, e.g. "Seven" / "of Clubs", on a dark background so they stay readable
             lines = [card.rank, "of " + card.suite]
+            if card.distance is not None:
+                lines.append("%.2f m" % card.distance)
             sizes = [cv2.getTextSize(line, font, font_scale, thickness)[0] for line in lines]
             line_height = max(h for _, h in sizes) + 2 * padding
             total_height = line_height * len(lines)
@@ -470,7 +500,8 @@ def main():
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

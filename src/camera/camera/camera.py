@@ -1,0 +1,149 @@
+import os
+
+# Fix a crash with OpenCV windows (same as cd_node)
+os.environ["GDK_BACKEND"] = "x11"
+os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+import threading
+
+import cv2
+import numpy as np
+import pyrealsense2 as rs
+import rclpy
+from cv_bridge import CvBridge
+from rclpy.node import Node
+from sensor_msgs.msg import Image
+
+IMAGE_WINDOW_NAME = 'Card detection'
+
+class CameraNode(Node):
+    """Reads colour and depth frames from an Intel RealSense camera and publishes them as sensor_msgs/Image.
+
+    The depth image is aligned to the colour image (same size, pixel (u, v) in one matches (u, v) in the
+    other), stored as 32FC1 in metres (0 = no reading), and has the same header stamp as the colour image.
+    """
+
+    def __init__(self):
+        super().__init__('camera')
+
+        self.declare_parameter('width', 1280)
+        self.declare_parameter('height', 720)
+        self.declare_parameter('fps', 30)
+        self.declare_parameter('frame_id', 'camera_color_optical_frame')
+        self.declare_parameter('serial', '') # Leave empty to use the first RealSense found; set to pick a specific camera
+
+        self.width = self.get_parameter('width').value
+        self.height = self.get_parameter('height').value
+        self.fps = self.get_parameter('fps').value
+        self.serial = self.get_parameter('serial').value
+        self.frame_id = self.get_parameter('frame_id').value
+
+        self.bridge = CvBridge()
+        self.publisher = self.create_publisher(Image, 'card_detection/receive_image', 10)
+        self.depth_publisher = self.create_publisher(Image, 'card_detection/receive_depth', 10)
+
+        self.pipeline = rs.pipeline()
+        config = rs.config()
+        if self.serial:
+            config.enable_device(self.serial)
+        config.enable_stream(rs.stream.color, self.width, self.height, rs.format.bgr8, self.fps)
+        config.enable_stream(rs.stream.depth, self.width, self.height, rs.format.z16, self.fps)
+        profile = self.pipeline.start(config)
+
+        device = profile.get_device()
+        # Raw depth values are in device units; multiply by this to get metres
+        self.depth_scale = device.first_depth_sensor().get_depth_scale()
+        # Reproject depth into the colour camera's view so both images share pixel coordinates
+        self.align = rs.align(rs.stream.color)
+
+        self.get_logger().info('Started RealSense %s (serial %s): %dx%d @ %d fps' % (
+            device.get_info(rs.camera_info.name), device.get_info(rs.camera_info.serial_number),
+            self.width, self.height, self.fps))
+
+        self.running = True
+        self.thread = threading.Thread(target=self.camera_loop, daemon=True)
+        self.thread.start()
+
+
+        # Show images from card detection in a single window, replacing the previous image each time
+        self.bridge = CvBridge()
+        self.latest_image = None
+        self.image_subscription = self.create_subscription(
+            Image, 'card_detection/image_save', self._on_image, 10
+        )
+        # OpenCV only redraws its windows (and responds to moving/closing them) inside waitKey(),
+        # so call it regularly rather than only when an image arrives
+        self.gui_timer = self.create_timer(1.0 / 30, self._update_window)
+
+    def camera_loop(self):
+        while self.running and rclpy.ok():
+            try:
+                frames = self.pipeline.wait_for_frames(timeout_ms=5000)
+            except RuntimeError as e:
+                # Raised on timeout, e.g. if the camera is unplugged
+                self.get_logger().warn('No frame from camera: %s' % e)
+                continue
+
+            frames = self.align.process(frames)
+            color_frame = frames.get_color_frame()
+            depth_frame = frames.get_depth_frame()
+            if not color_frame or not depth_frame:
+                continue
+
+            # Both images get the same stamp so subscribers can pair them up exactly
+            stamp = self.get_clock().now().to_msg()
+
+            # Get image
+            image = np.asanyarray(color_frame.get_data())
+            msg = self.bridge.cv2_to_imgmsg(image, encoding='bgr8')
+            msg.header.stamp = stamp
+            msg.header.frame_id = self.frame_id
+
+            # Get depth array
+            depth = np.asanyarray(depth_frame.get_data()).astype(np.float32) * self.depth_scale
+            depth_msg = self.bridge.cv2_to_imgmsg(depth, encoding='32FC1')
+            depth_msg.header.stamp = stamp
+            depth_msg.header.frame_id = self.frame_id
+
+            # Publish both. On Ctrl+C rclpy shuts down while this thread may be mid-publish, which raises;
+            # that's expected, so just stop the loop quietly.
+            try:
+                self.publisher.publish(msg)
+                self.depth_publisher.publish(depth_msg)
+            except Exception:
+                if not rclpy.ok():
+                    break
+                raise
+    def _on_image(self, msg):
+        self.latest_image = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+
+    def _update_window(self):
+        if self.latest_image is not None:
+            cv2.imshow(IMAGE_WINDOW_NAME, self.latest_image)
+            self.latest_image = None
+        cv2.waitKey(1)
+
+
+    def destroy_node(self):
+        self.running = False
+        if self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+        self.pipeline.stop()
+        super().destroy_node()
+
+
+def main():
+    rclpy.init()
+    node = CameraNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

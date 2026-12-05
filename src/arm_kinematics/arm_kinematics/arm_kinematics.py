@@ -26,9 +26,9 @@ class ArmKinematics(Node):
     CONTROL_PERIOD_S = 0.02     # 50 Hz; must be faster than the moteus watchdog timeout
     # Motion limits at the joint; lower = slower, gentler moves.
     # moteus plans a smooth trajectory to each new target using these.
-    JOINT_VELOCITY_LIMIT_DEG_S = 30.0     # deg/s
+    JOINT_VELOCITY_LIMIT_DEG_S = 45.0     # deg/s
     JOINT_ACCEL_LIMIT_DEG_S2 = 60.0       # deg/s^2
-    MAXIMUM_TORQUE = 1.0        # Nm
+    MAXIMUM_TORQUE = [1.0, 2.0, 1.0]        # Nm
 
     def __init__(self):
         super().__init__('arm_kinematics')
@@ -102,7 +102,7 @@ class ArmKinematics(Node):
                             i, self.JOINT_VELOCITY_LIMIT_DEG_S),
                         accel_limit=self._joint_deg_to_motor_rev_delta(
                             i, self.JOINT_ACCEL_LIMIT_DEG_S2),
-                        maximum_torque=self.MAXIMUM_TORQUE,
+                        maximum_torque=self.MAXIMUM_TORQUE[i],
                         query=True,
                     )
                     for i, c in enumerate(self.controllers)
