@@ -2,7 +2,7 @@ import rclpy
 from rclpy.action import ActionServer
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import Boolean
+from std_msgs.msg import Bool
 from geometry_msgs.msg import Point, Vector3
 
 from custom_actions.action import DealCard
@@ -46,8 +46,8 @@ class FibonacciActionServer(Node):
                 'arm_kinematics/set_joint_angles',
                 10)
         self.publisher_vacuum = self.create_publisher(
-                Vector3,
-                'end_effector/set_vacuum',
+                Bool,
+                'end_effector/solenoid',
                 10)
         self._action_server = ActionServer(
             self,
@@ -98,7 +98,7 @@ class FibonacciActionServer(Node):
         self.get_logger().info(f'Published go_to_position: {msg}')
 
     def vacuum(self, is_open):
-        msg = Boolean(data=is_open)
+        msg = Bool(data=is_open)
         self.publisher_vacuum.publish(msg)
         self.get_logger().info(f'Published vacuum: {msg}')
 

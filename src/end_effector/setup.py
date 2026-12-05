@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = 'pid_controller'
+package_name = 'end_effector'
 
 setup(
     name=package_name,
@@ -10,7 +10,6 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name, ['launch/launch_pids.py']),
     ],
     package_data={'': ['py.typed']},
     install_requires=['setuptools'],
@@ -26,6 +25,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'end_effector_node = end_effector.end_effector_node:main',
         ],
     },
 )

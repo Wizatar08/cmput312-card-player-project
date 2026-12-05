@@ -1,6 +1,9 @@
 services:
   ros2:
-    image: osrf/ros:lyrical-desktop
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cmput_312_final_project:ros-lyrical
     container_name: ros2_lyrical
     stdin_open: true
     tty: true
@@ -11,6 +14,8 @@ services:
     user: "1000:1000"
     volumes:
       - .:/ros2_ws
+    devices:
+      - /dev/ttyACM0:/dev/ttyACM0
     environment:
       - ROS_DOMAIN_ID=0
     command: bash
