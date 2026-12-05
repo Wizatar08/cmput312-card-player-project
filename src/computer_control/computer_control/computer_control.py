@@ -8,6 +8,7 @@ import shlex
 import threading
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Float32
 from geometry_msgs.msg import Point, Vector3
 
 
@@ -30,7 +31,7 @@ class CommandInputNode(Node):
         topics = {
             'arm_kinematics/go_to_position': Point,
             'arm_kinematics/set_joint_angles': Vector3,
-            'arm_kinematics/set_joint_angles': Vector3,
+            'arm_kinematics/set_servo_angle': Float32
         }
         self.publishers_ = {
             topic: self.create_publisher(msg_type, topic, 10)

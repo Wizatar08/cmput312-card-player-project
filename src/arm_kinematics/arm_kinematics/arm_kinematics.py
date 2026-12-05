@@ -8,6 +8,8 @@ import math
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
 from geometry_msgs.msg import Point, Vector3
+from std_msgs.msg import Float32
+from gpiozero import AngularServo
 
 class ArmKinematics(Node):
 
@@ -15,7 +17,6 @@ class ArmKinematics(Node):
     L2 = 15
     L3 = 15
 
-    # TODO figure out the CAN ids for the motors
     MOTOR_IDS = (1, 2, 3)
     # Motor revolutions per joint revolution (set to 1.0 if moteus's own
     # motor_position.rotor_to_output_ratio already accounts for the gearing)
@@ -39,11 +40,9 @@ class ArmKinematics(Node):
         self.subscription_angles = self.create_subscription(
             Vector3, 'arm_kinematics/set_joint_angles', self.on_set_joint_angles, 10
         )
-
-        parser = argparse.ArgumentParser()
-        parser.add_argument('--joint1', type=finite_float, metavar='DEG',
-                            help='on startup, move only joint 1 to this angle in degrees')
-        args = parser.parse_args(remove_ros_args()[1:])
+        self.servo_angle = self.create_subscription(
+            Vector3, 'arm_kinematics/set_servo_angle', self.on_set_servo_angles, 10
+        )
 
         self.controllers = []
         self.transport = None
@@ -52,11 +51,8 @@ class ArmKinematics(Node):
         self._running = True
         self.get_logger().info("Starting arm_kinematics with no target position")
 
-        # Must be set before the control loop starts, so joints 2 and 3 are never polled
-        joint1_deg = args.joint1
-        if joint1_deg is not None:
-            self.get_logger().info(f'Moving only joint 1 to {joint1_deg:.1f} deg')
-            self.set_joint1_target(joint1_deg)
+        # Initialize end effector servo motor
+        self.servo = AngularServo(12, min_angle=-90, max_angle=90)
 
         # run control loop for the moteus (needs an async function)
         self._loop = asyncio.new_event_loop()
@@ -90,6 +86,10 @@ class ArmKinematics(Node):
         await self.transport.cycle([c.make_stop() for c in self.controllers])
 
         while self._running:
+
+            if self._current_deg != self._target_deg:
+                self.set_servo_angle(self._target_deg[1] + self._target_deg[2])
+
             target = self._target_deg
             if target is None:
                 commands = [c.make_query() for c in self.controllers]
@@ -124,8 +124,7 @@ class ArmKinematics(Node):
         for r in results:
             if r.id in self.MOTOR_IDS:
                 i = self.MOTOR_IDS.index(r.id)
-                current[i] = self._motor_rev_to_joint_deg(
-                    i, r.values[moteus.Register.POSITION])
+                current[i] = self._motor_rev_to_joint_deg(i, r.values[moteus.Register.POSITION])
         if all(v is not None for v in current):
             self._current_deg = np.array(current)
 
@@ -133,9 +132,8 @@ class ArmKinematics(Node):
         """Command the arm to the given joint angles (degrees)."""
         self._target_deg = np.array(q_deg, dtype=float)
 
-    def set_joint1_target(self, q1_deg: float):
-        """Command only joint 1 (degrees); joints 2 and 3 are sent no position commands."""
-        self._target_deg = (float(q1_deg), None, None)
+    def set_servo_angle(self, servo_deg):
+        self.servo.angle = servo_deg
 
     def destroy_node(self):
         # Stop the control loop (which sends a final stop to the motors)
@@ -172,6 +170,10 @@ class ArmKinematics(Node):
             f'Setting joint angles ({msg.x:.1f}, {msg.y:.1f}, {msg.z:.1f}) deg, '
             f'end effector at ({p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f})')
         self.set_joint_targets((msg.x, msg.y, msg.z))
+
+    # Callback function for setting the servo angle
+    def on_set_servo_angles(self, msg: Float32):
+        self.set_servo_angle(msg.data)
 
     # Get J via all joint angles
     def get_jacobian(self, q1_deg: float, q2_deg: float, q3_deg: float):
