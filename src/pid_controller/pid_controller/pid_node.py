@@ -1,4 +1,16 @@
 #!/usr/bin/env python3
+"""
+A simple PID controller implemented as a ROS2 node.
+To run the node with a new name, use the command:
+
+ros2 run pid_controller pid_node --ros-args \
+    -r __ns:=/<name> -p kp:=2.0 -p ki:=0.5 -p kd:=0.1 \
+    -r setpoint:=/<name>/setpoint \
+    -r measurement:=/<name>/measurement \
+    -r control_output:=/<name>/cmd
+
+or use the launch file
+"""
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float64
