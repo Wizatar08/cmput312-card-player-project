@@ -5,7 +5,6 @@ from rclpy.action import Trigger, ActionClient
 from card_detection.cd_node import Card
 from custom_actions.action import DealCard
 
-# TODO: Set this at runtime
 PLAYER_COUNT = 1
 
 
@@ -65,13 +64,10 @@ class GameLogicNode(Node):
     def __init__(self):
         super().__init__('game_logic_node')
         self.state = GameState.IDLE
-        # TODO: Implement multiple players
         self.player = Player()
         self.scores = [0 for _ in range(PLAYER_COUNT)]
         self.dealer = Dealer()
 
-        # TODO: refactor into player ID system
-        # Is 'player', 'dealer', or None
         self.waiting_for_card = None
 
         # Action client (to deal the cards)
@@ -86,7 +82,6 @@ class GameLogicNode(Node):
 
     def on_start_game(self, req, resp):
         if self.state == GameState.IDLE:
-            # TODO: Select number of players, create player objects
             self.get_logger().info("Starting game...")
             self._begin_round()
             resp.success = True
@@ -136,9 +131,6 @@ class GameLogicNode(Node):
         self.state = GameState.DEALING_INITIAL
         self.player.clear_hand()
         self.dealer.clear_hand()
-        # TODO: Populate based on # of players
-        # half_deal_queue = [i for i in range(PLAYER_COUNT + 1)]
-        # self.deal_queue = half_deal_queue + half_deal_queue
         self.deal_queue = ['player', 'dealer', 'player', 'dealer']
         self._next_deal()
 
