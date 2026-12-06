@@ -15,6 +15,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 
 IMAGE_WINDOW_NAME = 'Card detection'
+THRESHOLD_WINDOW_NAME = 'Thresholded image'
 
 class CameraNode(Node):
     """Reads colour and depth frames from an Intel RealSense camera and publishes them as sensor_msgs/Image.
@@ -26,14 +27,21 @@ class CameraNode(Node):
     def __init__(self):
         super().__init__('camera')
 
-        self.declare_parameter('width', 1280)
-        self.declare_parameter('height', 720)
+        # Colour at the camera's highest resolution so far away cards still have readable corners.
+        # The depth sensor can't go that high, so it runs at its own resolution and is aligned
+        # (resampled) to the colour image below; both published images end up at the colour size.
+        self.declare_parameter('width', 1920)
+        self.declare_parameter('height', 1080)
+        self.declare_parameter('depth_width', 1280)
+        self.declare_parameter('depth_height', 720)
         self.declare_parameter('fps', 30)
         self.declare_parameter('frame_id', 'camera_color_optical_frame')
         self.declare_parameter('serial', '') # Leave empty to use the first RealSense found; set to pick a specific camera
 
         self.width = self.get_parameter('width').value
         self.height = self.get_parameter('height').value
+        self.depth_width = self.get_parameter('depth_width').value
+        self.depth_height = self.get_parameter('depth_height').value
         self.fps = self.get_parameter('fps').value
         self.serial = self.get_parameter('serial').value
         self.frame_id = self.get_parameter('frame_id').value
@@ -47,7 +55,7 @@ class CameraNode(Node):
         if self.serial:
             config.enable_device(self.serial)
         config.enable_stream(rs.stream.color, self.width, self.height, rs.format.bgr8, self.fps)
-        config.enable_stream(rs.stream.depth, self.width, self.height, rs.format.z16, self.fps)
+        config.enable_stream(rs.stream.depth, self.depth_width, self.depth_height, rs.format.z16, self.fps)
         profile = self.pipeline.start(config)
 
         device = profile.get_device()
@@ -56,9 +64,9 @@ class CameraNode(Node):
         # Reproject depth into the colour camera's view so both images share pixel coordinates
         self.align = rs.align(rs.stream.color)
 
-        self.get_logger().info('Started RealSense %s (serial %s): %dx%d @ %d fps' % (
+        self.get_logger().info('Started RealSense %s (serial %s): colour %dx%d, depth %dx%d @ %d fps' % (
             device.get_info(rs.camera_info.name), device.get_info(rs.camera_info.serial_number),
-            self.width, self.height, self.fps))
+            self.width, self.height, self.depth_width, self.depth_height, self.fps))
 
         self.running = True
         self.thread = threading.Thread(target=self.camera_loop, daemon=True)
@@ -68,12 +76,13 @@ class CameraNode(Node):
         # Show images from card detection in a single window, replacing the previous image each time
         self.bridge = CvBridge()
         self.latest_image = None
-        self.image_subscription = self.create_subscription(
-            Image, 'card_detection/image_save', self._on_image, 10
-        )
+        self.latest_thresholded_image = None
+        self.image_subscription = self.create_subscription(Image, 'card_detection/image_save', self._on_image, 10)
+        self.thresholded_image_subscription = self.create_subscription(Image, 'card_detection/thresholded_image', self._on_threshold_image, 10)
         # OpenCV only redraws its windows (and responds to moving/closing them) inside waitKey(),
         # so call it regularly rather than only when an image arrives
         self.gui_timer = self.create_timer(1.0 / 30, self._update_window)
+        self.threshold_gui_timer = self.create_timer(1.0 / 30, self._update_threshold_window)
 
     def camera_loop(self):
         while self.running and rclpy.ok():
@@ -117,12 +126,20 @@ class CameraNode(Node):
     def _on_image(self, msg):
         self.latest_image = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
 
+    def _on_threshold_image(self, msg):
+        self.latest_thresholded_image = self.bridge.imgmsg_to_cv2(msg, 'mono8')
+
     def _update_window(self):
         if self.latest_image is not None:
             cv2.imshow(IMAGE_WINDOW_NAME, self.latest_image)
             self.latest_image = None
         cv2.waitKey(1)
 
+    def _update_threshold_window(self):
+        if self.latest_thresholded_image is not None:
+            cv2.imshow(THRESHOLD_WINDOW_NAME, self.latest_thresholded_image)
+            self.latest_thresholded_image = None
+        cv2.waitKey(1)
 
     def destroy_node(self):
         self.running = False

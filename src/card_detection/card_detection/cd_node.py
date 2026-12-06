@@ -10,6 +10,8 @@ import numpy as np
 import math
 from rclpy.node import Node
 from sensor_msgs.msg import Image
+from std_msgs.msg import Int32
+from card_interfaces.msg import Card as CardMsg, CardArray
 from message_filters import Subscriber, ApproximateTimeSynchronizer
 from cv_bridge import CvBridge
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
@@ -22,8 +24,8 @@ SUIT_IMAGE_WIDTH = 70
 SUIT_IMAGE_HEIGHT = 100
 
 # Max allowed difference (sum of |pixel diff| / 255) before a match is rejected as unknown
-RANK_DIFF_MAX = 2500
-SUIT_DIFF_MAX = 1200
+RANK_DIFF_MAX = 3000
+SUIT_DIFF_MAX = 2000
 
 RANK_NAMES = ["Ace", "Two", "Three", "Four", "Five", "Six", "Seven",
               "Eight", "Nine", "Ten", "Jack", "Queen", "King"]
@@ -43,6 +45,19 @@ THRESHOLD_STD_DEVIATIONS = 1.0
 # Numebr of times an image is captured before recalibration
 MAX_IMAGES_BEFORE_RECALIBRATION = 30
 
+# Card outlines are accepted between these fractions of the whole image's area, so the limits
+# work at any camera resolution. The small minimum lets far away cards still be found.
+MIN_CARD_AREA_FRACTION = 0.001
+MAX_CARD_AREA_FRACTION = 0.25
+# A card is 88 x 63 mm (long / short side ~1.4). The range is wide to allow for perspective
+# when the card is viewed at an angle, but still rejects long thin or square-ish shapes.
+MIN_CARD_ASPECT = 1.15
+MAX_CARD_ASPECT = 1.75
+
+# Cards whose short side is narrower than this (in pixels) are found but not read: their corner
+# symbols are too small to match reliably, so the camera/arm should move closer to read them.
+MIN_READABLE_CARD_WIDTH = 90
+
 class Card:
 
     def __init__(self):
@@ -53,6 +68,8 @@ class Card:
         self.image_coordinates = []
         self.outline = None  # 4 corner points of the card in the original image (clockwise)
         self.distance = None  # Distance from the camera in metres (depth along the optical axis), None if unknown
+        self.pixel_width = 0  # Length of the card's short side in the image, in pixels
+        self.readable = False  # False if the card is too small in the image to read; rank/suit stay "Unknown"
         self.image = None
         self.corner_images = [None, None]
         self.rank_images = [None, None]
@@ -76,6 +93,7 @@ class CardDetectionNode(Node):
         self.bridge = CvBridge()
 
         self.brightness = -1
+        self.auto_threshold = True
         self.images_since_recalibration = 0
 
         # Load the reference rank and suit images
@@ -111,13 +129,13 @@ class CardDetectionNode(Node):
         # (the camera gives both the same stamp, the small slop is just a safety margin)
         self.image_subscription = Subscriber(self, Image, 'card_detection/receive_image')
         self.depth_subscription = Subscriber(self, Image, 'card_detection/receive_depth')
-        self.synchronizer = ApproximateTimeSynchronizer(
-            [self.image_subscription, self.depth_subscription], queue_size=10, slop=0.01
-        )
+        self.manual_threshold_subscription = self.create_subscription(Int32, 'card_detection/set_manual_threshold', self.set_threshold_manually, 10)
+        self.synchronizer = ApproximateTimeSynchronizer([self.image_subscription, self.depth_subscription], queue_size=10, slop=0.01)
         self.synchronizer.registerCallback(self.detect_cards_from_msg)
-        self.publisher = self.create_publisher(
-            Image, 'card_detection/image_save', 10
-        )
+        self.final_image_publisher = self.create_publisher(Image, 'card_detection/image_save', 10)
+        self.thresholded_publisher = self.create_publisher(Image, 'card_detection/thresholded_image', 10)
+        # Every card found in each camera image
+        self.cards_publisher = self.create_publisher(CardArray, 'card_detection/cards', 10)
 
     # Save every card's rank and suit crops so good ones can be renamed into new reference images.
     # Files are named card<number>_corner<0|1>_<rank|suit>_<current guess>.jpg, and overview.jpg
@@ -157,8 +175,8 @@ class CardDetectionNode(Node):
     # Combine brightness and colour: bright, colourless pixels (card faces) score high,
     # tinted pixels (table, card backs) are pushed down even when they're bright
     def whiteness_image(self, image):
-        blurred = cv2.GaussianBlur(image, (5, 5), 0)
-        hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+        #blurred = cv2.GaussianBlur(image, (5, 5), 0)
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
         saturation = hsv[:, :, 1].astype(np.float32)
         brightness = hsv[:, :, 2].astype(np.float32)
         whiteness = brightness - SATURATION_WEIGHT * saturation
@@ -177,8 +195,38 @@ class CardDetectionNode(Node):
         # Send the labelled image out to be displayed (keeps the original image's stamp/frame)
         result_msg = self.bridge.cv2_to_imgmsg(final_image_result, encoding='bgr8')
         result_msg.header = msg.header
-        self.publisher.publish(result_msg)
+        self.final_image_publisher.publish(result_msg)
+
+        # Send the thresholded (black/white, single channel) image out too, for tuning the threshold
+        threshold_msg = self.bridge.cv2_to_imgmsg(self.latest_threshold_image, encoding='mono8')
+        threshold_msg.header = msg.header
+        self.thresholded_publisher.publish(threshold_msg)
+
+        # Send the list of detected cards (same header, so it can be matched to the image)
+        cards_msg = CardArray()
+        cards_msg.header = msg.header
+        cards_msg.cards = [self.card_to_msg(card) for card in cards]
+        self.cards_publisher.publish(cards_msg)
+
         self.images_since_recalibration += 1
+
+    # Convert a Card into a card_interfaces/Card message (images are left out)
+    def card_to_msg(self, card: Card) -> CardMsg:
+        card_msg = CardMsg()
+        card_msg.rank = card.rank
+        card_msg.suit = card.suite
+        card_msg.rank_diff = float(card.rank_diff)
+        card_msg.suit_diff = float(card.suit_diff)
+        card_msg.readable = bool(card.readable)
+        card_msg.x, card_msg.y = (int(v) for v in card.image_coordinates)
+        card_msg.outline = [float(v) for v in np.asarray(card.outline).reshape(-1)]
+        card_msg.pixel_width = float(card.pixel_width)
+        card_msg.distance = float(card.distance) if card.distance is not None else float("nan")
+        return card_msg
+
+    def set_threshold_manually(self, msg: Int32):
+        self.auto_threshold = False
+        self.brightness = msg.data
 
     # Median depth over the pixels inside the card's outline. The median ignores the odd bad pixel,
     # and pixels with no depth reading (0) are skipped. Returns None if the card has no valid depth.
@@ -202,11 +250,17 @@ class CardDetectionNode(Node):
             if card.outline is None:
                 continue
             known = card.rank != "Unknown" and card.suite != "Unknown"
-            colour = (0, 200, 0) if known else (0, 0, 255)  # Green if fully identified, red otherwise
+            # Green if fully identified, yellow if too far away to read, red otherwise
+            if not card.readable:
+                colour = (0, 220, 255)
+            elif known:
+                colour = (0, 200, 0)
+            else:
+                colour = (0, 0, 255)
             cv2.polylines(output, [card.outline.astype(np.int32)], True, colour, 3)
 
-            # Two centred lines of text, e.g. "Seven" / "of Clubs", on a dark background so they stay readable
-            lines = [card.rank, "of " + card.suite]
+            # Centred lines of text, e.g. "Seven" / "of Clubs", on a dark background so they stay readable
+            lines = [card.rank, "of " + card.suite] if card.readable else ["Too far"]
             if card.distance is not None:
                 lines.append("%.2f m" % card.distance)
             sizes = [cv2.getTextSize(line, font, font_scale, thickness)[0] for line in lines]
@@ -237,7 +291,9 @@ class CardDetectionNode(Node):
         card_list = []
         for c in contours:
             card_obj = self.get_card_from_contour(image, c)
-            self.match_card(card_obj)
+            # Far away cards are still returned (with their position), just not read
+            if card_obj.readable:
+                self.match_card(card_obj)
             card_list.append(card_obj)
 
         return card_list
@@ -245,7 +301,7 @@ class CardDetectionNode(Node):
     # Convert a regular image to a thresholded image
     def threshold_image(self, image, calibrate_brightness=False):
         # Calibrate brightness is not calibrated
-        if self.brightness == -1 or calibrate_brightness or self.images_since_recalibration >= MAX_IMAGES_BEFORE_RECALIBRATION:
+        if (self.brightness == -1 or calibrate_brightness or self.images_since_recalibration >= MAX_IMAGES_BEFORE_RECALIBRATION) and self.auto_threshold:
             self.calibrate_brightness(image)
             self.images_since_recalibration = 0
 
@@ -253,6 +309,8 @@ class CardDetectionNode(Node):
         whiteness = self.whiteness_image(image)
         _, threshold_image = cv2.threshold(whiteness, self.brightness, 255, cv2.THRESH_BINARY)
 
+        # Kept so detect_cards_from_msg can publish it with the camera message's header
+        self.latest_threshold_image = threshold_image
         return threshold_image
 
     # 1 iteration removes speckles; more than that eats away card shapes (5 lost most cards in testing)
@@ -264,20 +322,33 @@ class CardDetectionNode(Node):
         return dilated_image
 
     # USe contouring to find all card shapes
-    def find_card_shapes(self, thresholded_image, max_area = 100000, min_area = 15000) -> list[CardContour]:
+    def find_card_shapes(self, thresholded_image) -> list[CardContour]:
         contours, hierarchy = cv2.findContours(thresholded_image, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
         # contours: The contour objects, hierarchy: How much nesting there is for contours
 
         if len(contours) == 0:
             return []
 
+        # Area limits scale with the image so they work at any camera resolution
+        # (e.g. 0.001 of 1920x1080 is ~2000 px)
+        image_area = thresholded_image.shape[0] * thresholded_image.shape[1]
+        min_area = MIN_CARD_AREA_FRACTION * image_area
+        max_area = MAX_CARD_AREA_FRACTION * image_area
+
         card_contours = []
         for i, c in enumerate(contours):
             area = cv2.contourArea(c)
+            if area <= min_area or area >= max_area or hierarchy[0][i][3] != -1:
+                continue
             perimeter = cv2.arcLength(c, True)
             sides = cv2.approxPolyDP(c, 0.02 * perimeter, True)
+            if len(sides) != 4:
+                continue
 
-            if area < max_area and area > min_area and len(sides) == 4 and hierarchy[0][i][3] == -1:
+            # With the low minimum area, the card's shape is what rejects other bright patches
+            (_, _), (w, h), _ = cv2.minAreaRect(c)
+            aspect = max(w, h) / max(min(w, h), 1)
+            if MIN_CARD_ASPECT < aspect < MAX_CARD_ASPECT:
                 cc = CardContour()
                 cc.contour = c
                 cc.area = area
@@ -301,6 +372,15 @@ class CardDetectionNode(Node):
             int(round(center[1]))
         )
 
+        # The corners are ordered so edges 0-1 and 2-3 are the short sides
+        card.pixel_width = float(np.mean([
+            np.linalg.norm(corners[1] - corners[0]),
+            np.linalg.norm(corners[3] - corners[2]),
+        ]))
+        card.readable = card.pixel_width >= MIN_READABLE_CARD_WIDTH
+        if not card.readable:
+            return card
+
         destination = np.array([
             [0, 0],
             [target_width - 1, 0],
@@ -313,7 +393,7 @@ class CardDetectionNode(Node):
             image,
             transform,
             (target_width, target_height),
-            flags=cv2.INTER_LINEAR,
+            flags=cv2.INTER_CUBIC,
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=(0, 0, 0)
         )

@@ -8,7 +8,7 @@ import shlex
 import threading
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, Int32
 from geometry_msgs.msg import Point, Vector3
 
 
@@ -31,7 +31,8 @@ class CommandInputNode(Node):
         topics = {
             'arm_kinematics/go_to_position': Point,
             'arm_kinematics/set_joint_angles': Vector3,
-            'arm_kinematics/set_servo_angle': Float32
+            'arm_kinematics/set_servo_angle': Float32,
+            'card_detection/set_manual_threshold': Int32
         }
         self.publishers_ = {
             topic: self.create_publisher(msg_type, topic, 10)
@@ -58,10 +59,10 @@ class CommandInputNode(Node):
             caster = _CASTERS.get(field_type)
             if caster is None:
                 raise ValueError(f'unsupported field type "{field_type}" for field "{field}"')
-        try:
-            setattr(msg, field, caster(raw))
-        except ValueError:
-            raise ValueError(f'could not convert "{raw}" to {field_type} for field "{field}"')
+            try:
+                setattr(msg, field, caster(raw))
+            except ValueError:
+                raise ValueError(f'could not convert "{raw}" to {field_type} for field "{field}"')
         return msg
 
     def _print_help(self):

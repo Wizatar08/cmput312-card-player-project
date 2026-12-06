@@ -13,14 +13,15 @@ from gpiozero import AngularServo
 
 class ArmKinematics(Node):
 
-    L1 = 15
-    L2 = 15
-    L3 = 15
+    L1 = 19
+    L2 = 11
+    L3 = 20
 
     MOTOR_IDS = (1, 2, 3)
     # Motor revolutions per joint revolution (set to 1.0 if moteus's own
     # motor_position.rotor_to_output_ratio already accounts for the gearing)
     GEAR_RATIOS = (1.0, 1.0, 1.0)
+    MULTI = (1.0, 1.0, -1.0)
     # Joint angle (deg) at which each motor reads 0 revolutions
     JOINT_OFFSETS_DEG = (0.0, 0.0, 0.0)
 
@@ -41,7 +42,7 @@ class ArmKinematics(Node):
             Vector3, 'arm_kinematics/set_joint_angles', self.on_set_joint_angles, 10
         )
         self.servo_angle = self.create_subscription(
-            Vector3, 'arm_kinematics/set_servo_angle', self.on_set_servo_angles, 10
+            Float32, 'arm_kinematics/set_servo_angle', self.on_set_servo_angles, 10
         )
 
         self.controllers = []
@@ -52,18 +53,19 @@ class ArmKinematics(Node):
         self.get_logger().info("Starting arm_kinematics with no target position")
 
         # Initialize end effector servo motor
-        self.servo = AngularServo(12, min_angle=-90, max_angle=90)
+        #self.servo = AngularServo(12, min_angle=-90, max_angle=90)
 
         # run control loop for the moteus (needs an async function)
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._loop_thread.start()
         self._control_task = asyncio.run_coroutine_threadsafe(self._control_loop(), self._loop)
+        self._control_task.add_done_callback(self._on_control_loop_done)
 
     # ---------------------------------------------------------------- motors
 
     def _joint_deg_to_motor_rev(self, i: int, deg: float) -> float:
-        return (deg - self.JOINT_OFFSETS_DEG[i]) / 360.0 * self.GEAR_RATIOS[i]
+        return (deg - self.JOINT_OFFSETS_DEG[i]) / 360.0 * self.GEAR_RATIOS[i] * self.MULTI[i]
 
     def _joint_deg_to_motor_rev_delta(self, i: int, deg: float) -> float:
         """Convert a joint rate (deg/s or deg/s^2) to motor rev units (no offset)."""
@@ -71,6 +73,10 @@ class ArmKinematics(Node):
 
     def _motor_rev_to_joint_deg(self, i: int, rev: float) -> float:
         return rev / self.GEAR_RATIOS[i] * 360.0 + self.JOINT_OFFSETS_DEG[i]
+
+    def _on_control_loop_done(self, fut):
+        if not fut.cancelled() and fut.exception() is not None:
+            self.get_logger().fatal(f'moteus control loop crashed: {fut.exception()!r}')
 
     async def _control_loop(self):
         """
@@ -87,10 +93,10 @@ class ArmKinematics(Node):
 
         while self._running:
 
-            if self._current_deg != self._target_deg:
-                self.set_servo_angle(self._target_deg[1] + self._target_deg[2])
-
             target = self._target_deg
+            if target is not None and (self._current_deg is None):
+                self.set_servo_angle(target[1] + target[2])
+
             if target is None:
                 commands = [c.make_query() for c in self.controllers]
             else:
@@ -112,6 +118,11 @@ class ArmKinematics(Node):
             try:
                 results = await self.transport.cycle(commands)
                 self._update_current_angles(results)
+                if self._current_deg is not None:
+                    q = self._current_deg
+                    self.get_logger().info(
+                        f'Joint angles: ({q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f}) deg',
+                        throttle_duration_sec=1.0)
             except Exception as e:
                 self.get_logger().error(f'moteus communication failed: {e}')
 
@@ -133,7 +144,8 @@ class ArmKinematics(Node):
         self._target_deg = np.array(q_deg, dtype=float)
 
     def set_servo_angle(self, servo_deg):
-        self.servo.angle = servo_deg
+        #self.servo.angle = servo_deg
+        pass
 
     def destroy_node(self):
         # Stop the control loop (which sends a final stop to the motors)
