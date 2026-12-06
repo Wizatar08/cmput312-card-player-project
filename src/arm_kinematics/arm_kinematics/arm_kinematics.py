@@ -55,6 +55,11 @@ class ArmKinematics(Node):
         # Initialize end effector servo motor
         #self.servo = AngularServo(12, min_angle=-90, max_angle=90)
 
+        # Publish arm data
+        self.world_coords_publisher = self.create_publisher(Vector3, "arm_kinematics/ee_world_coords", 10)
+        self.joint_angles_publisher = self.create_publisher(Vector3, "arm_kinematics/joint_angles", 10)
+        self.publisher_timer = self.create_timer(0.1, self._publish_arm_data)
+
         # run control loop for the moteus (needs an async function)
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever, daemon=True)
@@ -62,7 +67,10 @@ class ArmKinematics(Node):
         self._control_task = asyncio.run_coroutine_threadsafe(self._control_loop(), self._loop)
         self._control_task.add_done_callback(self._on_control_loop_done)
 
-    # ---------------------------------------------------------------- motors
+    def _publish_arm_data(self):
+        current_pos = self.get_position(float(self._current_deg[0]), float(self._current_deg[1]), float(self._current_deg[2]))
+        self.joint_angles_publisher.publish(Vector3(x=float(self._current_deg[0]), y=float(self._current_deg[1]), z=float(self._current_deg[2])))
+        self.world_coords_publisher.publish(Vector3(x=float(current_pos[0]), y=float(current_pos[1]), z=float(current_pos[2])))
 
     def _joint_deg_to_motor_rev(self, i: int, deg: float) -> float:
         return (deg - self.JOINT_OFFSETS_DEG[i]) / 360.0 * self.GEAR_RATIOS[i] * self.MULTI[i]
