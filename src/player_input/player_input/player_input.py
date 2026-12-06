@@ -21,7 +21,7 @@ class PlayerInput(Node):
         }
         self.actions = {
             'h': self._on_hit,
-            's': self._on_stand
+            's': self._on_stand,
             'v': self._on_vacuum
         }
         self.trigger = threading.Event()
@@ -61,6 +61,7 @@ class PlayerInput(Node):
             cli.call_async(Trigger.Request()).add_done_callback(
                 self._on_hit_response
             )
+
     def _on_stand(self):
         cli = self.player_clients['s']
         if cli.wait_for_service(timeout_sec=1.0):
@@ -84,13 +85,8 @@ class PlayerInput(Node):
                 line = input('> ').strip().lower()
             except (EOFError, KeyboardInterrupt):
                 return
-            cli, callback = self.player_clients[line]
-            if cli.wait_for_service(timeout_sec=1.0):
-                cli.call_async(
-                        Trigger.Request()
-                ).add_done_callback(callback)
-            else:
-                print(f'command {line} unavailable')
+            callback = self.actions[line]
+            callback()
 
     # --- Callbacks --- #
 
@@ -117,3 +113,5 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
