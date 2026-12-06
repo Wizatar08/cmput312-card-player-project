@@ -37,6 +37,7 @@ class CameraNode(Node):
         self.declare_parameter('fps', 30)
         self.declare_parameter('frame_id', 'camera_color_optical_frame')
         self.declare_parameter('serial', '') # Leave empty to use the first RealSense found; set to pick a specific camera
+        self.declare_parameter('sharpness', 65)
 
         self.width = self.get_parameter('width').value
         self.height = self.get_parameter('height').value
@@ -45,6 +46,7 @@ class CameraNode(Node):
         self.fps = self.get_parameter('fps').value
         self.serial = self.get_parameter('serial').value
         self.frame_id = self.get_parameter('frame_id').value
+        self.sharpness = self.get_parameter('sharpness').value
 
         self.bridge = CvBridge()
         self.publisher = self.create_publisher(Image, 'card_detection/receive_image', 10)
@@ -61,6 +63,7 @@ class CameraNode(Node):
         device = profile.get_device()
         # Raw depth values are in device units; multiply by this to get metres
         self.depth_scale = device.first_depth_sensor().get_depth_scale()
+        self.set_colour_sharpness(device, self.sharpness)
         # Reproject depth into the colour camera's view so both images share pixel coordinates
         self.align = rs.align(rs.stream.color)
 
@@ -83,6 +86,26 @@ class CameraNode(Node):
         # so call it regularly rather than only when an image arrives
         self.gui_timer = self.create_timer(1.0 / 30, self._update_window)
         self.threshold_gui_timer = self.create_timer(1.0 / 30, self._update_threshold_window)
+
+    # Set the colour sensor's sharpness, clamped to the range this camera supports.
+    # Logs a warning instead of crashing if the camera doesn't have the option.
+    def set_colour_sharpness(self, device, sharpness):
+        if sharpness < 0:
+            return
+        try:
+            color_sensor = device.first_color_sensor()
+        except RuntimeError:
+            self.get_logger().warn('No colour sensor found, sharpness not set')
+            return
+        if not color_sensor.supports(rs.option.sharpness):
+            self.get_logger().warn('Colour sensor does not support sharpness, not set')
+            return
+
+        option_range = color_sensor.get_option_range(rs.option.sharpness)
+        value = min(max(float(sharpness), option_range.min), option_range.max)
+        color_sensor.set_option(rs.option.sharpness, value)
+        self.get_logger().info('Colour sharpness set to %d (range %d-%d, default %d)' % (
+            value, option_range.min, option_range.max, option_range.default))
 
     def camera_loop(self):
         while self.running and rclpy.ok():
