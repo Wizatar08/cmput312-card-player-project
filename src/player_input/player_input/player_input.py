@@ -28,7 +28,7 @@ class PlayerInput(Node):
         self.create_subscription(
             String, 'player_input/show', self.on_show, 10
         )
-        self.create_publisher(Bool, 'end_effector/solenoid', 10)
+        self.solenoid_pub = self.create_publisher(Bool, 'end_effector/solenoid', 10)
         self.create_service(
             Trigger, 'player_input/prompt', self.on_prompt
         )
@@ -67,6 +67,11 @@ class PlayerInput(Node):
             cli.call_async(Trigger.Request()).add_done_callback(
                 self._on_stand_response
             )
+
+    def _on_vacuum(self):
+        self.is_vacuuming = !self.is_vacuuming
+        msg = Bool(data = self.is_vacuuming)
+        self.solenoid_pub.publish(msg)
 
     # --- Worker thread --- #
 
