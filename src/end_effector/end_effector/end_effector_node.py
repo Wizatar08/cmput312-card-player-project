@@ -15,6 +15,10 @@ class EndEffector(Node):
 
     def on_solenoid(self, msg):
         # True is no suction and False is suction so negate value
+        if msg.data:
+            self.get_logger().info('Solenoid ON (no suction)')
+        else:
+            self.get_logger().info('Solenoid OFF (suction)')
         self.solenoid.value = not msg.data
 
     def on_servo(self, msg):
