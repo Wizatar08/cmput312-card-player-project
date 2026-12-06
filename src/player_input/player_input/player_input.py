@@ -70,7 +70,7 @@ class PlayerInput(Node):
             )
 
     def _on_vacuum(self):
-        self.is_vacuuming = !self.is_vacuuming
+        self.is_vacuuming = not self.is_vacuuming
         msg = Bool(data = self.is_vacuuming)
         self.solenoid_pub.publish(msg)
 

@@ -15,7 +15,7 @@ class EndEffector(Node):
 
     def on_solenoid(self, msg):
         # True is no suction and False is suction so negate value
-        self.solenoid.value = !msg.data
+        self.solenoid.value = not msg.data
 
     def on_servo(self, msg):
         self.servo.value = max(-1.0, min(1.0, msg.data / 90.0))
