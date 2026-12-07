@@ -19,26 +19,27 @@ VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switchi
 
 # World Coords
 # Ground level: Z=5
-DECK_POSE_ABOVE = [3.5, 27.5, 10] 
-DECK_POSE = [3.5, 27.5, 10] 
-LEDGE_POSE = [2.2, -27.1, 23.2]
-FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
-PLAYER_SEAT_POSE = [[-20.0, 17.6, 10], [-20.0, 17.6, 6] ]
-DEALER_SEAT_POSE = [[-20.0, -17.6, 10], [-20.0, 17.6, 6] ]
-
-# DECK_POSE_ABOVE = [-104.9, -85.5, -47.9]
-# DECK_POSE = [-104.9, -37.5, -74.1]
-# # TODO: Set flipping positions in joint angle coordinates
+# DECK_POSE_ABOVE = [3.5, 27.5, 10] 
+# DECK_POSE = [3.5, 27.5, 10] 
 # LEDGE_POSE = [2.2, -27.1, 23.2]
 # FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
-# PLAYER_SEAT_POSE = [
-#     [0, -66, -50], # Above
-#     [0, -100, -25] # Below
-# ]
-# DEALER_SEAT_POSE = [
-#     [-40, -66, -50], # Above
-#     [-40, -100, -25] # Below
-# ]
+# PLAYER_SEAT_POSE = [[-20.0, 17.6, 10], [-20.0, 17.6, 6] ]
+# DEALER_SEAT_POSE = [[-20.0, -17.6, 10], [-20.0, 17.6, 6] ]
+
+# Angles
+DECK_POSE_ABOVE = [-104.9, -85.5, -47.9]
+DECK_POSE = [-104.9, -37.5, -74.1]
+# TODO: Set flipping positions in joint angle coordinates
+LEDGE_POSE = [2.2, -27.1, 23.2]
+FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
+PLAYER_SEAT_POSE = [
+    [0, -66, -50], # Above
+    [0, -100, -25] # Below
+]
+DEALER_SEAT_POSE = [
+    [-40, -66, -50], # Above
+    [-40, -100, -25] # Below
+]
 
 def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     # Grip Positions
@@ -89,8 +90,13 @@ class DealCardActionServer(Node):
         self._ee_lock = threading.Lock()
         self._ee_pos = None
         self._ee_count = 0   # increases with every position update
+        # Invese Kinematics
+        # self.create_subscription(
+        #     Vector3, 'arm_kinematics/ee_world_coords', self.on_ee_coords, 10,
+        #     callback_group=MutuallyExclusiveCallbackGroup())
+        # Angles
         self.create_subscription(
-            Vector3, 'arm_kinematics/ee_world_coords', self.on_ee_coords, 10,
+            Vector3, 'arm_kinematics/joint_angles', self.on_ee_coords, 10,
             callback_group=MutuallyExclusiveCallbackGroup())
 
         self._action_server = ActionServer(
@@ -102,7 +108,8 @@ class DealCardActionServer(Node):
     def execute_callback(self, goal_handle):
         self.get_logger().info('Executing goal...')
         PHASES = get_phases(
-            self.go_to_position,
+            self.go_to_angles,
+            # self.go_to_position,
             self.vacuum,
             self.servo_to_card,
             self.target_pose,
