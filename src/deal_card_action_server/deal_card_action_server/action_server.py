@@ -41,7 +41,7 @@ DEALER_SEAT_POSE = [
     [-40, -100, -25] # Below
 ]
 
-def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor, next_deal):
+def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal):
     # Grip Positions
     CLOSE = True
     OPEN = False
@@ -53,7 +53,6 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor,
         ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
-        ("visual_servo", [lambda: servo_to_card()], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
         ("to_target", [lambda: go_to(target_pose(target)[0], True), lambda: go_to(target_pose(target)[1], True)], False),
         ("release", [lambda: vacuum(OPEN), next_deal], False)
