@@ -41,14 +41,14 @@ DEALER_SEAT_POSE = [
     [-40, -100, -25] # Below
 ]
 
-def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
+def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor):
     # Grip Positions
     CLOSE = False
     OPEN = True
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
-        ("to_deck", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(DECK_POSE, True)], False),
+        ("to_deck", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(DECK_POSE, True), lambda: turn_on_motor(3)], False),
         ("grasp", [lambda: vacuum(CLOSE)], False),
         ("to_ledge", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(LEDGE_POSE)], True),   # flip
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
@@ -113,7 +113,8 @@ class DealCardActionServer(Node):
             self.vacuum,
             self.servo_to_card,
             self.target_pose,
-            goal_handle.request.target
+            goal_handle.request.target,
+            self.turn_on_motor
         )
         for name, cmds, face_up_only in PHASES:
             if face_up_only and not goal_handle.request.face_up:
