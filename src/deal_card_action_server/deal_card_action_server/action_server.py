@@ -17,26 +17,28 @@ ARRIVAL_STABLE_READINGS = 3  # ...for this many position updates in a row (arm h
 MOVE_TIMEOUT_S = 15.0        # give up (abort the deal) if the arm hasn't arrived by then
 VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switching
 
-# Ground level: Z=5
-# DECK_POSE = [3.5, 27.5, 10] Old not in angles
-# LEDGE_POSE = [2.2, -27.1, 23.2]
-# FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
-# PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
-# DEALER_SEAT_POSE = [-20.0, -17.6, 6]
-
-DECK_POSE_ABOVE = [-104.9, -85.5, -47.9]
-DECK_POSE = [-104.9, -37.5, -74.1]
-# TODO: Set flipping positions in joint angle coordinates
+# World Coords
+Ground level: Z=5
+DECK_POSE_ABOVE = [3.5, 27.5, 10] 
+DECK_POSE = [3.5, 27.5, 10] 
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
-PLAYER_SEAT_POSE = [
-    [0, -66, -50], # Above
-    [0, -100, -25] # Below
-]
-DEALER_SEAT_POSE = [
-    [-40, -66, -50], # Above
-    [-40, -100, -25] # Below
-]
+PLAYER_SEAT_POSE = [[0,0,0], [-20.0, 17.6, 6]]
+DEALER_SEAT_POSE = [[0,0,0], [-20.0, -17.6, 6]]
+
+# DECK_POSE_ABOVE = [-104.9, -85.5, -47.9]
+# DECK_POSE = [-104.9, -37.5, -74.1]
+# # TODO: Set flipping positions in joint angle coordinates
+# LEDGE_POSE = [2.2, -27.1, 23.2]
+# FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
+# PLAYER_SEAT_POSE = [
+#     [0, -66, -50], # Above
+#     [0, -100, -25] # Below
+# ]
+# DEALER_SEAT_POSE = [
+#     [-40, -66, -50], # Above
+#     [-40, -100, -25] # Below
+# ]
 
 def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     # Grip Positions
@@ -57,7 +59,7 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     ]
 
 
-class FibonacciActionServer(Node):
+class DealCardActionServer(Node):
 
     def __init__(self):
         super().__init__('fibonacci_action_server')
@@ -88,7 +90,7 @@ class FibonacciActionServer(Node):
         self._ee_pos = None
         self._ee_count = 0   # increases with every position update
         self.create_subscription(
-            Vector3, 'arm_kinematics/joint_angles', self.on_ee_coords, 10,
+            Vector3, 'arm_kinematics/ee_world_coords', self.on_ee_coords, 10,
             callback_group=MutuallyExclusiveCallbackGroup())
 
         self._action_server = ActionServer(
@@ -100,7 +102,7 @@ class FibonacciActionServer(Node):
     def execute_callback(self, goal_handle):
         self.get_logger().info('Executing goal...')
         PHASES = get_phases(
-            self.go_to_angles,
+            self.go_to_position,
             self.vacuum,
             self.servo_to_card,
             self.target_pose,
@@ -231,16 +233,16 @@ class FibonacciActionServer(Node):
 def main(args=None):
     # (rclpy.init() can't be used as a context manager on Jazzy)
     rclpy.init(args=args)
-    fibonacci_action_server = FibonacciActionServer()
+    action_server = DealCardActionServer()
     # Multi-threaded so position updates are still received while a deal is waiting
     executor = MultiThreadedExecutor()
-    executor.add_node(fibonacci_action_server)
+    executor.add_node(action_server)
     try:
         executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        fibonacci_action_server.destroy_node()
+        action_server.destroy_node()
         rclpy.try_shutdown()
 
 
