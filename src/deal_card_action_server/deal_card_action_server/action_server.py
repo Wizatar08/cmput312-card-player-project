@@ -7,7 +7,7 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool, Int32
-from std_msgs.srv import Trigger
+from std_srvs.srv import Trigger
 from geometry_msgs.msg import Point, Vector3
 
 from custom_actions.action import DealCard
