@@ -35,10 +35,10 @@ DECK_POSE_ABOVE = [-94, -45, -80]
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
 PLAYER_SEAT_POSE = [
-    [0, -97, -15], # Above
+    [-10, -45, -80]
 ]
 DEALER_SEAT_POSE = [
-    [-40, -97, -15], # Above
+    [-40, -45, -80]
 ]
 
 def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal, servo):
