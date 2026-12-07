@@ -27,7 +27,7 @@ VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switchi
 # DEALER_SEAT_POSE = [[-20.0, -17.6, 10], [-20.0, 17.6, 6] ]
 
 # Angles
-DECK_POSE = [-104, -45, -82]
+DECK_POSE = [-94, -91, -30]
 # TODO: Set flipping positions in joint angle coordinates
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
