@@ -169,6 +169,9 @@ class DealCardActionServer(Node):
     def go_to_angles(self, angles, turn_off_motor_3: bool = False):
         """Move the end effector to position and block until it gets there.
         With turn_off_motor_3, motor 3 is switched off (unpowered, free to move) as soon as it arrives."""
+        motor_msg = Int32(data=3)
+        if not turn_off_motor_3:
+            self.turn_on_motor_pub.publish(motor_msg)
         msg = Vector3()
         msg.x, msg.y, msg.z = (float(v) for v in angles)  # Point needs floats, not ints
         self.publisher_angles.publish(msg)
@@ -177,12 +180,10 @@ class DealCardActionServer(Node):
         # Blocks until the arm has settled at the target (raises and aborts the deal if it never does)
         self.wait_for_arrival((msg.x, msg.y, msg.z))
 
-        motor_msg = Int32(data=3)
         if turn_off_motor_3:
             self.turn_off_motor_pub.publish(motor_msg)
             self.get_logger().info('Arrived, turned off motor 3')
-        else:
-            self.turn_on_motor_pub.publish(motor_msg)
+            time.sleep(0.2)  # Wait a bit before turning on the motor to avoid jerky motion
 
     def wait_for_arrival(self, target):
         """
