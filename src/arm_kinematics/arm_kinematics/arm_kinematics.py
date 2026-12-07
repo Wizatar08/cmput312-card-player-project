@@ -221,7 +221,7 @@ class ArmKinematics(Node):
         servo_deg = self.SERVO_DOWN_SIGN * (q_deg[1] + q_deg[2]) + self.SERVO_DOWN_OFFSET_DEG
         servo_deg = (servo_deg + 180.0) % 360.0 - 180.0
         if abs(servo_deg) > 90.0:
-            self.get_logger().warn(
+            self.get_logger().info(
                 f'End effector needs servo angle {servo_deg:.1f} deg to face down, outside the servo range '
                 f'(+-90), so it will be tilted')
         self.set_servo_angle(servo_deg)
@@ -265,7 +265,7 @@ class ArmKinematics(Node):
         if q is None and self._current_deg is not None:
             q = self.inverse_kinematics(msg)  # retry from the default guess
         if q is None:
-            self.get_logger().warn(
+            self.get_logger().info(
                 f'No IK solution for ({msg.x:.2f}, {msg.y:.2f}, {msg.z:.2f})')
             return
 
@@ -279,7 +279,7 @@ class ArmKinematics(Node):
         requested = np.array((msg.x, msg.y, msg.z), dtype=float)
         q = self._clamp_joint_limits(requested.copy())
         if not np.allclose(q[:2], (requested[:2] + 180.0) % 360.0 - 180.0):
-            self.get_logger().warn(
+            self.get_logger().info(
                 f'Requested joint angles ({msg.x:.1f}, {msg.y:.1f}, {msg.z:.1f}) deg exceed limits '
                 f'(q1 [{self.Q1_MIN_DEG:.0f}, {self.Q1_MAX_DEG:.0f}], q2 [{self.Q2_MIN_DEG:.0f}, {self.Q2_MAX_DEG:.0f}]), clamping')
 
