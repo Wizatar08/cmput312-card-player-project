@@ -215,6 +215,12 @@ class DealCardActionServer(Node):
             f'arm did not reach {target} within {MOVE_TIMEOUT_S:.0f} s '
             f'(last seen {distance:.2f} away)')
 
+    def turn_on_motor(self, motor: int):
+        turn_on_msg = Int32()
+        turn_on_msg.data = motor
+        self.turn_on_motor_pub.publish(turn_on_msg)
+        self.get_logger().info(f'Turning on motor {motor}')
+
     def vacuum(self, is_open):
         msg = Bool(data=is_open)
         self.publisher_vacuum.publish(msg)
