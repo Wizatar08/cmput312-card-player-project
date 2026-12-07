@@ -12,7 +12,7 @@ from geometry_msgs.msg import Point, Vector3
 from custom_actions.action import DealCard
 
 # Wait-for-arrival settings (positions are in the same units as the poses, cm)
-ARRIVAL_TOLERANCE = 3.0      # end effector must be this close to the target...
+ARRIVAL_TOLERANCE = 10.0      # end effector must be this close to the target...
 ARRIVAL_STABLE_READINGS = 3  # ...for this many position updates in a row (arm has settled)
 MOVE_TIMEOUT_S = 15.0        # give up (abort the deal) if the arm hasn't arrived by then
 VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switching
@@ -49,7 +49,7 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor)
         # lambdas so each command runs when its phase is reached, not when the list is built
         ("to_deck", [lambda: go_to(DECK_POSE, True), lambda: turn_on_motor(3)], False),
         ("grasp", [lambda: vacuum(CLOSE)], False),
-        ("to_ledge", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(LEDGE_POSE)], True),   # flip
+        ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
         ("visual_servo", [lambda: servo_to_card()], True),
