@@ -30,11 +30,11 @@ DECK_POSE = [-104.9, -37.5, -74.1]
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
 PLAYER_SEAT_POSE = [
-    [0, -66, -50] # Above
+    [0, -66, -50], # Above
     [0, -100, -25] # Below
 ]
 DEALER_SEAT_POSE = [
-    [-40, -66, -50] # Above
+    [-40, -66, -50], # Above
     [-40, -100, -25] # Below
 ]
 
