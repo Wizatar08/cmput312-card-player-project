@@ -252,11 +252,8 @@ class DealCardActionServer(Node):
         def on_response(future):
             try:
                 if future.result().success:
-                    print(f'{name}: OK')
-                else:
-                    print(refused_msg)
             except Exception as e:
-                print(f'{name} failed: {e}')
+                self.get_logger().error(f'/deal_done service call failed: {e}')
 
         self.deal_cli.call_async(Trigger.Request()).add_done_callback(on_response)
 
