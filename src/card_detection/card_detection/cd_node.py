@@ -39,8 +39,7 @@ SUITS_BY_COLOUR = {
 # Card faces are bright and colourless, while tables (grey, wood) and card backs are slightly tinted,
 # so the saturation penalty separates cards from a bright table that brightness alone can't.
 SATURATION_WEIGHT = 8
-# Whiteness threshold = mean + THRESHOLD_STD_DEVIATIONS * std of the image's whiteness
-THRESHOLD_STD_DEVIATIONS = 1.0
+THRESHOLD_STD_DEVIATIONS = 1.2
 
 # Numebr of times an image is captured before recalibration
 MAX_IMAGES_BEFORE_RECALIBRATION = 30

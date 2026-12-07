@@ -1,11 +1,23 @@
 import rclpy
 from enum import Enum, auto
 from rclpy.node import Node
-from rclpy.action import Trigger, ActionClient
-from card_detection.cd_node import Card
+from rclpy.action import ActionClient
+from rclpy.executors import ExternalShutdownException
+from std_srvs.srv import Trigger
+from card_interfaces.msg import Card, CardArray
 from custom_actions.action import DealCard
 
 PLAYER_COUNT = 1
+
+# Blackjack value of each rank (Aces start as 11 and drop to 1 if the hand would bust)
+RANK_VALUES = {
+    "Ace": 11, "Two": 2, "Three": 3, "Four": 4, "Five": 5, "Six": 6, "Seven": 7,
+    "Eight": 8, "Nine": 9, "Ten": 10, "Jack": 10, "Queen": 10, "King": 10,
+}
+
+# A new card must be read the same way in this many camera frames in a row before
+# it is accepted, so one misread frame can't put the wrong card in a hand
+CARD_CONFIRM_FRAMES = 5
 
 
 class Player():
@@ -31,7 +43,12 @@ class Player():
 
     def add_card(self, card):
         self.hand.append(card)
-        self.score += card.value
+        self.score = sum(RANK_VALUES[c.rank] for c in self.hand)
+        # Count Aces as 1 instead of 11 while the hand would otherwise bust
+        soft_aces = sum(1 for c in self.hand if c.rank == "Ace")
+        while self.score > 21 and soft_aces > 0:
+            self.score -= 10
+            soft_aces -= 1
         if self.score > 21:
             self.is_busted = True
         elif self.score == 21:
@@ -69,6 +86,12 @@ class GameLogicNode(Node):
         self.dealer = Dealer()
 
         self.waiting_for_card = None
+        self.deal_done = False          # True once the arm has finished placing the card
+        self._candidate = None          # (rank, suit) of the new card currently being confirmed
+        self._candidate_frames = 0      # consecutive frames the candidate has been seen
+
+        # Cards seen by the camera (this is how dealt cards get into hands)
+        self.create_subscription(CardArray, 'card_detection/cards', self.on_cards, 10)
 
         # Action client (to deal the cards)
         self.deal_client = ActionClient(self, DealCard, 'deal_card')
@@ -81,7 +104,7 @@ class GameLogicNode(Node):
     # --- Callbacks --- #
 
     def on_start_game(self, req, resp):
-        if self.state == GameState.IDLE:
+        if self.state in (GameState.IDLE, GameState.ROUND_OVER):
             self.get_logger().info("Starting game...")
             self._begin_round()
             resp.success = True
@@ -89,14 +112,48 @@ class GameLogicNode(Node):
             resp.success = False
         return resp
 
+    def on_cards(self, msg: CardArray):
+        # Only look for a new card once the arm has finished dealing it
+        if self.waiting_for_card is None or not self.deal_done:
+            self._candidate, self._candidate_frames = None, 0
+            return
+
+        # The new card is a readable card on the table that isn't already in a hand
+        in_hands = {(c.rank, c.suit) for c in self.player.hand + self.dealer.hand}
+        new_cards = [c for c in msg.cards
+                     if c.readable and c.rank in RANK_VALUES and c.suit != "Unknown"
+                     and (c.rank, c.suit) not in in_hands]
+
+        if len(new_cards) != 1:
+            # Nothing new yet, or more than one candidate (ambiguous): wait for a clearer frame
+            if len(new_cards) > 1:
+                self.get_logger().warn(
+                    f'{len(new_cards)} unknown cards on the table, waiting for only one',
+                    throttle_duration_sec=2.0)
+            self._candidate, self._candidate_frames = None, 0
+            return
+
+        card = new_cards[0]
+        key = (card.rank, card.suit)
+        if key == self._candidate:
+            self._candidate_frames += 1
+        else:
+            self._candidate, self._candidate_frames = key, 1
+
+        if self._candidate_frames >= CARD_CONFIRM_FRAMES:
+            self._candidate, self._candidate_frames = None, 0
+            self.on_card(card)
+
     def on_card(self, card: Card):
         # Card detection is the ONLY source of truth for card identity.
         if self.waiting_for_card is None:
             self.get_logger().warn(f'Unexpected card seen: {card.rank}')
             return
         # Assume card is for dealer unless otherwise specified
-        (self.player if self.waiting_for_card == 'player'
-         else self.dealer).add_card(card)
+        hand_owner = self.player if self.waiting_for_card == 'player' else self.dealer
+        hand_owner.add_card(card)
+        self.get_logger().info(
+            f'{self.waiting_for_card} got {card.rank} of {card.suit} (score {hand_owner.score})')
 
         # update scores
         self.scores[self.player.id] = self.player.score
@@ -143,9 +200,10 @@ class GameLogicNode(Node):
 
     def _request_deal(self, target):
         self.waiting_for_card = target
+        self.deal_done = False
 
         # Dealing the card recieves no card,
-        goal = DealCard.Goal(target_player=target)
+        goal = DealCard.Goal(target=target)
         self.deal_client.wait_for_server()
         self.deal_client.send_goal_async(goal).add_done_callback(
             self._on_deal_goal_response)
@@ -162,10 +220,19 @@ class GameLogicNode(Node):
         # arrives via on_card() — that's what advances us.
         if not future.result().result.success:
             self._enter_fault('deal failed')
+            return
+        self.deal_done = True
+
+    def _enter_fault(self, reason):
+        self.state = GameState.FAULT
+        self.waiting_for_card = None
+        self.get_logger().error(f'Game fault: {reason}')
 
     def _advance_after_deal(self):
         if self.state == GameState.DEALING_INITIAL:
             self._next_deal()
+        elif self.state == GameState.DEALER_TURN:
+            self._dealer_step()
         elif self.state == GameState.PLAYER_TURN and self.player.is_busted:
             self._enter_dealer_turn()
         else:
@@ -187,6 +254,18 @@ class GameLogicNode(Node):
         else:
             self._enter_evaluating()
 
+    def _score_round(self):
+        p, d = self.player.score, self.dealer.score
+        if self.player.is_busted:
+            return f'Dealer wins (player bust with {p})'
+        if self.dealer.is_busted:
+            return f'Player wins (dealer bust with {d})'
+        if p > d:
+            return f'Player wins ({p} vs {d})'
+        if d > p:
+            return f'Dealer wins ({d} vs {p})'
+        return f'Push ({p} vs {d})'
+
     def _enter_evaluating(self):
         self.state = GameState.EVALUATING
         winner = self._score_round()
@@ -204,12 +283,12 @@ def main(args=None):
 
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         # Cleanup
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

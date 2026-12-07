@@ -12,6 +12,10 @@ When making changes: you will need to rebuild executables and refresh the enviro
 `colcon build` (or `colcon build --packages-select <package_name>`)
 `source install/setup.bash`
 
+*Running the entire project*
+
+Use the `start_all.sh` to start all nodes at the same time. This will open in a separate terminal window.
+
 *Running nodes*
 
 Card Detection Node

@@ -25,6 +25,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'action_server = deal_card_action_server.action_server:main'
         ],
     },
 )

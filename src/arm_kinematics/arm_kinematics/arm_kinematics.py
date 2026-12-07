@@ -8,12 +8,12 @@ import math
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
 from geometry_msgs.msg import Point, Vector3
-from std_msgs.msg import Float32
-from gpiozero import AngularServo
+from std_msgs.msg import Float32, Bool, Int32
+from gpiozero import Servo, DigitalOutputDevice
 
 class ArmKinematics(Node):
 
-    L1 = 19
+    L1 = 12.5 + 6.2 + 0.3 # 19
     L2 = 11
     L3 = 20
 
@@ -32,6 +32,12 @@ class ArmKinematics(Node):
     JOINT_ACCEL_LIMIT_DEG_S2 = 60.0       # deg/s^2
     MAXIMUM_TORQUE = [1.0, 2.0, 1.0]        # Nm
 
+    # Joint angle limits
+    Q1_MIN_DEG = -105.0
+    Q1_MAX_DEG = 105.0
+    Q2_MIN_DEG = -118.4
+    Q2_MAX_DEG = 117.0
+
     def __init__(self):
         super().__init__('arm_kinematics')
 
@@ -44,8 +50,18 @@ class ArmKinematics(Node):
         self.servo_angle = self.create_subscription(
             Float32, 'arm_kinematics/set_servo_angle', self.on_set_servo_angles, 10
         )
+        self.solenoid_switch = self.create_subscription(
+            Bool, 'arm_kinematics/solenoid', self.on_solenoid, 10
+        )
+        self.turn_on_motor = self.create_subscription(
+            Int32, 'arm_kinematics/turn_on_motor', self.on_turn_on_motor, 10
+        )
+        self.turn_off_motor = self.create_subscription(
+            Int32, 'arm_kinematics/turn_off_motor', self.on_turn_off_motor, 10
+        )
 
         self.controllers = []
+        self.motor_is_on = []
         self.transport = None
         self._target_deg = None      # commanded joint angles, None = motors stopped
         self._current_deg = None     # last measured joint angles
@@ -53,7 +69,17 @@ class ArmKinematics(Node):
         self.get_logger().info("Starting arm_kinematics with no target position")
 
         # Initialize end effector servo motor
-        #self.servo = AngularServo(12, min_angle=-90, max_angle=90)
+        try:
+            self.servo = Servo(12)
+        except:
+            self.get_logger().error("Cannot find the end effector servo, all servo commands will be ignored")
+            self.servo = None
+
+        try:
+            self.solenoid = DigitalOutputDevice(17)      # BCM pin
+        except:
+            self.get_logger().error("Cannot find the end effector solenoid, all servo commands will be ignored")
+            self.solenoid = None
 
         # Publish arm data
         self.world_coords_publisher = self.create_publisher(Vector3, "arm_kinematics/ee_world_coords", 10)
@@ -68,9 +94,10 @@ class ArmKinematics(Node):
         self._control_task.add_done_callback(self._on_control_loop_done)
 
     def _publish_arm_data(self):
-        current_pos = self.get_position(float(self._current_deg[0]), float(self._current_deg[1]), float(self._current_deg[2]))
-        self.joint_angles_publisher.publish(Vector3(x=float(self._current_deg[0]), y=float(self._current_deg[1]), z=float(self._current_deg[2])))
-        self.world_coords_publisher.publish(Vector3(x=float(current_pos[0]), y=float(current_pos[1]), z=float(current_pos[2])))
+        if self._current_deg is not None:
+            current_pos = self.get_position(float(self._current_deg[0]), float(self._current_deg[1]), float(self._current_deg[2]))
+            self.joint_angles_publisher.publish(Vector3(x=float(self._current_deg[0]), y=float(self._current_deg[1]), z=float(self._current_deg[2])))
+            self.world_coords_publisher.publish(Vector3(x=float(current_pos[0]), y=float(current_pos[1]), z=float(current_pos[2])))
 
     def _joint_deg_to_motor_rev(self, i: int, deg: float) -> float:
         return (deg - self.JOINT_OFFSETS_DEG[i]) / 360.0 * self.GEAR_RATIOS[i] * self.MULTI[i]
@@ -95,6 +122,8 @@ class ArmKinematics(Node):
         self.transport = moteus.get_singleton_transport()
         self.controllers = [moteus.Controller(id=i, transport=self.transport)
                             for i in self.MOTOR_IDS]
+        self._torque = [None] * len(self.MOTOR_IDS)   # last measured torque per motor (Nm)
+        self.motor_is_on = [True for i in range(len(self.controllers))]
 
         # Clear any faults from a previous run
         await self.transport.cycle([c.make_stop() for c in self.controllers])
@@ -105,11 +134,16 @@ class ArmKinematics(Node):
             if target is not None and (self._current_deg is None):
                 self.set_servo_angle(target[1] + target[2])
 
-            if target is None:
-                commands = [c.make_query() for c in self.controllers]
-            else:
-                commands = [
-                    c.make_position(
+            # Build one command per motor every cycle
+            commands = []
+            for i, c in enumerate(self.controllers):
+                if not self.motor_is_on[i]:
+                    # Stop = motor unpowered and free to move by hand (still reports position)
+                    commands.append(c.make_stop(query=True))
+                elif target is None:
+                    commands.append(c.make_query())
+                else:
+                    commands.append(c.make_position(
                         position=self._joint_deg_to_motor_rev(i, target[i]),
                         velocity=0.0,
                         velocity_limit=self._joint_deg_to_motor_rev_delta(
@@ -118,18 +152,25 @@ class ArmKinematics(Node):
                             i, self.JOINT_ACCEL_LIMIT_DEG_S2),
                         maximum_torque=self.MAXIMUM_TORQUE[i],
                         query=True,
-                    )
-                    for i, c in enumerate(self.controllers)
-                    if target[i] is not None    # None = leave this joint alone
-                ]
+                    ))
 
             try:
                 results = await self.transport.cycle(commands)
                 self._update_current_angles(results)
                 if self._current_deg is not None:
                     q = self._current_deg
+                    pos = self.get_position(q[0] * self.MULTI[0], q[1] * self.MULTI[1], q[2] * self.MULTI[2])
+                    solenoid_str = 'N/A' if self.solenoid is None else ('On' if self.solenoid.value else 'Off')
+                    servo_str = 'N/A' if self.servo is None or self.servo.value is None else f'{self.servo.value * 90.0:.1f}'
+
+                    torque_str = ', '.join('n/a' if t is None else f'{t*1000:.2f}' for t in self._torque)
+
                     self.get_logger().info(
-                        f'Joint angles: ({q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f}) deg',
+                        f'Joint angles: ({q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f}) deg\n'
+                        f'World coords: ({pos[0]:.1f}, {pos[1]:.1f}, {pos[2]:.1f})\n'
+                        f'Motor torque: ({torque_str})*10^-3 Nm\n'
+                        f'Motor active: (1:{'On' if self.motor_is_on[0] else 'Off'}, 2:{'On' if self.motor_is_on[1] else 'Off'}, 3:{'On' if self.motor_is_on[2] else 'Off'})'
+                        f'Solenoid: {solenoid_str}, Servo angle: {servo_str}',
                         throttle_duration_sec=1.0)
             except Exception as e:
                 self.get_logger().error(f'moteus communication failed: {e}')
@@ -144,6 +185,7 @@ class ArmKinematics(Node):
             if r.id in self.MOTOR_IDS:
                 i = self.MOTOR_IDS.index(r.id)
                 current[i] = self._motor_rev_to_joint_deg(i, r.values[moteus.Register.POSITION])
+                self._torque[i] = r.values.get(moteus.Register.TORQUE)
         if all(v is not None for v in current):
             self._current_deg = np.array(current)
 
@@ -152,8 +194,8 @@ class ArmKinematics(Node):
         self._target_deg = np.array(q_deg, dtype=float)
 
     def set_servo_angle(self, servo_deg):
-        #self.servo.angle = servo_deg
-        pass
+        if self.servo is not None:
+            self.servo.value = max(-1.0, min(1.0, servo_deg / 90.0))
 
     def destroy_node(self):
         # Stop the control loop (which sends a final stop to the motors)
@@ -185,15 +227,44 @@ class ArmKinematics(Node):
 
     # Callback function for setting the joint angles
     def on_set_joint_angles(self, msg: Vector3):
-        p = self.forward_kinematics(msg)
+        requested = np.array((msg.x, msg.y, msg.z), dtype=float)
+        q = self._clamp_joint_limits(requested.copy())
+        if not np.allclose(q[:2], (requested[:2] + 180.0) % 360.0 - 180.0):
+            self.get_logger().warn(
+                f'Requested joint angles ({msg.x:.1f}, {msg.y:.1f}, {msg.z:.1f}) deg exceed limits '
+                f'(q1 [{self.Q1_MIN_DEG:.0f}, {self.Q1_MAX_DEG:.0f}], q2 [{self.Q2_MIN_DEG:.0f}, {self.Q2_MAX_DEG:.0f}]), clamping')
+
+        p = self.get_position(*q)
         self.get_logger().info(
-            f'Setting joint angles ({msg.x:.1f}, {msg.y:.1f}, {msg.z:.1f}) deg, '
+            f'Setting joint angles ({q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f}) deg, '
             f'end effector at ({p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f})')
-        self.set_joint_targets((msg.x, msg.y, msg.z))
+        self.set_joint_targets(q)
 
     # Callback function for setting the servo angle
     def on_set_servo_angles(self, msg: Float32):
         self.set_servo_angle(msg.data)
+
+    def on_turn_on_motor(self, msg: Int32):
+        i = msg.data
+        if i in self.MOTOR_IDS:
+            motor_id_index = self.MOTOR_IDS.index(i)
+            self.motor_is_on[motor_id_index] = True
+
+    def on_turn_off_motor(self, msg: Int32):
+        i = msg.data
+        if i in self.MOTOR_IDS:
+            motor_id_index = self.MOTOR_IDS.index(i)
+            self.motor_is_on[motor_id_index] = False
+
+    # True is no suction and False is suction so negate value
+    def on_solenoid(self, msg):
+        if msg.data:
+            self.get_logger().info('Solenoid ON (no suction)')
+        else:
+            self.get_logger().info('Solenoid OFF (suction)')
+
+        if self.solenoid is not None:
+            self.solenoid.value = not msg.data
 
     # Get J via all joint angles
     def get_jacobian(self, q1_deg: float, q2_deg: float, q3_deg: float):
@@ -243,9 +314,16 @@ class ArmKinematics(Node):
 
         # Set initial angle guess
         if initial_guess is None:
-            q = np.array((math.degrees(math.atan2(y, x)), 30.0, 30.0))
+            base = math.degrees(math.atan2(y, x))
+            if self.Q1_MIN_DEG <= base <= self.Q1_MAX_DEG:
+                q = np.array((base, 30.0, 30.0))
+            else:
+                # Target is behind the base: face the opposite way and lean back
+                # (q1 + 180, -q2, -q3 reaches the same point)
+                q = np.array((base - 180.0 if base > 0 else base + 180.0, -30.0, -30.0))
         else:
             q = np.array(initial_guess, dtype=float)
+        q = self._clamp_joint_limits(q)
 
         for _ in range(max_iters):
             error = target - self.get_position(*q)
@@ -266,7 +344,15 @@ class ArmKinematics(Node):
 
             q = q + dq
 
+            q = self._clamp_joint_limits(q)
+
         return None
+
+    # Keep q1 and q2 within joint limits (wrap first so e.g. 300 deg is treated as -60 deg)
+    def _clamp_joint_limits(self, q):
+        q[0] = np.clip((q[0] + 180.0) % 360.0 - 180.0, self.Q1_MIN_DEG, self.Q1_MAX_DEG)
+        q[1] = np.clip((q[1] + 180.0) % 360.0 - 180.0, self.Q2_MIN_DEG, self.Q2_MAX_DEG)
+        return q
 
     # Solve for end effector position (not including servo angle)
     def forward_kinematics(self, msg: Vector3):

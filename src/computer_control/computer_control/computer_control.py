@@ -32,6 +32,8 @@ class CommandInputNode(Node):
             'arm_kinematics/go_to_position': Point,
             'arm_kinematics/set_joint_angles': Vector3,
             'arm_kinematics/set_servo_angle': Float32,
+            'arm_kinematics/turn_on_motor': Int32,
+            'arm_kinematics/turn_off_motor': Int32,
             'card_detection/set_manual_threshold': Int32
         }
         self.publishers_ = {

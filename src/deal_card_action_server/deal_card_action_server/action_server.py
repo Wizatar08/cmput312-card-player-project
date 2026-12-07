@@ -1,18 +1,28 @@
+import math
+import threading
+import time
 import rclpy
 from rclpy.action import ActionServer
-from rclpy.executors import ExternalShutdownException
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Point, Vector3
 
 from custom_actions.action import DealCard
 
-# TODO: Set Poses for the robot arm to go to
-DECK_POSE = [0.0, 0.0, 0.0]
-LEDGE_POSE = [0.5, 0.0, 0.0]
-FLIP_OBSERVE_POSE = [0.5, 0.5, 0.0]
-PLAYER_SEAT_POSE = [1.0, 0.0, 0.0]
-DEALER_SEAT_POSE = [1.0, 0.5, 0.0]
+# Wait-for-arrival settings (positions are in the same units as the poses, cm)
+ARRIVAL_TOLERANCE = 1.0      # end effector must be this close to the target...
+ARRIVAL_STABLE_READINGS = 3  # ...for this many position updates in a row (arm has settled)
+MOVE_TIMEOUT_S = 15.0        # give up (abort the deal) if the arm hasn't arrived by then
+VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switching
+
+# Ground level: Z=5
+DECK_POSE = [3.5, 27.5, 9]
+LEDGE_POSE = [2.2, -27.1, 23.2]
+FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
+PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
+DEALER_SEAT_POSE = [-20.0, -17.6, 6]
 
 
 def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
@@ -21,15 +31,16 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     OPEN = True
     return [
         # name, action(s), face_up_only
-        ("to_deck", [go_to(DECK_POSE)], False),
-        ("grasp", [vacuum(CLOSE)], False),
-        ("to_ledge", [go_to(LEDGE_POSE)], True),   # flip
-        ("drop_to_flip", [vacuum(OPEN)], True),
-        ("to_flip_observe", [go_to(FLIP_OBSERVE_POSE)], True),
-        ("visual_servo", [servo_to_card()], True),
-        ("grasp_flipped", [vacuum(CLOSE)], True),
-        ("to_target", [go_to(target_pose(target))], False),
-        ("release", [vacuum(OPEN)], False)
+        # lambdas so each command runs when its phase is reached, not when the list is built
+        ("to_deck", [lambda: go_to(DECK_POSE)], False),
+        ("grasp", [lambda: vacuum(CLOSE)], False),
+        ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
+        ("drop_to_flip", [lambda: vacuum(OPEN)], True),
+        ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
+        ("visual_servo", [lambda: servo_to_card()], True),
+        ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
+        ("to_target", [lambda: go_to(target_pose(target))], False),
+        ("release", [lambda: vacuum(OPEN)], False)
     ]
 
 
@@ -47,8 +58,18 @@ class FibonacciActionServer(Node):
                 10)
         self.publisher_vacuum = self.create_publisher(
                 Bool,
-                'end_effector/solenoid',
+                'arm_kinematics/solenoid',
                 10)
+
+        # Latest end effector position from arm_kinematics. Its own callback group lets it
+        # keep updating (on another executor thread) while a deal blocks waiting for it.
+        self._ee_lock = threading.Lock()
+        self._ee_pos = None
+        self._ee_count = 0   # increases with every position update
+        self.create_subscription(
+            Vector3, 'arm_kinematics/ee_world_coords', self.on_ee_coords, 10,
+            callback_group=MutuallyExclusiveCallbackGroup())
+
         self._action_server = ActionServer(
             self,
             DealCard,
@@ -90,17 +111,56 @@ class FibonacciActionServer(Node):
         result = DealCard.Result(success=True)
         return result
 
+    def on_ee_coords(self, msg: Vector3):
+        with self._ee_lock:
+            self._ee_pos = (msg.x, msg.y, msg.z)
+            self._ee_count += 1
+
     # --- Command Functions --- #
     def go_to_position(self, position):
         msg = Point()
-        msg.x, msg.y, msg.z = position
+        msg.x, msg.y, msg.z = (float(v) for v in position)  # Point needs floats, not ints
         self.publisher_position.publish(msg)
         self.get_logger().info(f'Published go_to_position: {msg}')
+        self.wait_for_arrival((msg.x, msg.y, msg.z))
+
+    def wait_for_arrival(self, target):
+        """
+        Block until the end effector has settled within ARRIVAL_TOLERANCE of target.
+        Raises (which aborts the deal) on timeout, e.g. if the target had no IK
+        solution or arm_kinematics isn't running.
+        """
+        with self._ee_lock:
+            last_count = self._ee_count   # only trust updates that arrive after the command
+        stable = 0
+        distance = None
+        deadline = time.monotonic() + MOVE_TIMEOUT_S
+
+        while time.monotonic() < deadline:
+            time.sleep(0.02)
+            with self._ee_lock:
+                if self._ee_count == last_count:
+                    continue
+                last_count = self._ee_count
+                pos = self._ee_pos
+
+            distance = math.dist(pos, target)
+            stable = stable + 1 if distance <= ARRIVAL_TOLERANCE else 0
+            if stable >= ARRIVAL_STABLE_READINGS:
+                self.get_logger().info(f'Arrived at {target} (off by {distance:.2f})')
+                return
+
+        if distance is None:
+            raise TimeoutError('no position updates from arm_kinematics (is it running?)')
+        raise TimeoutError(
+            f'arm did not reach {target} within {MOVE_TIMEOUT_S:.0f} s '
+            f'(last seen {distance:.2f} away)')
 
     def vacuum(self, is_open):
         msg = Bool(data=is_open)
         self.publisher_vacuum.publish(msg)
         self.get_logger().info(f'Published vacuum: {msg}')
+        time.sleep(VACUUM_SETTLE_S)
 
     def servo_to_card(self):
         # TODO: This relies on visual servoing,
@@ -116,13 +176,19 @@ class FibonacciActionServer(Node):
 
 
 def main(args=None):
+    # (rclpy.init() can't be used as a context manager on Jazzy)
+    rclpy.init(args=args)
+    fibonacci_action_server = FibonacciActionServer()
+    # Multi-threaded so position updates are still received while a deal is waiting
+    executor = MultiThreadedExecutor()
+    executor.add_node(fibonacci_action_server)
     try:
-        with rclpy.init(args=args):
-            fibonacci_action_server = FibonacciActionServer()
-
-            rclpy.spin(fibonacci_action_server)
+        executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    finally:
+        fibonacci_action_server.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
