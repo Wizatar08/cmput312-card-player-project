@@ -18,7 +18,8 @@ MOVE_TIMEOUT_S = 15.0        # give up (abort the deal) if the arm hasn't arrive
 VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switching
 
 # Ground level: Z=5
-DECK_POSE = [3.5, 27.5, 10]
+# DECK_POSE = [3.5, 27.5, 10] Old not in angles
+DECK_POSE = [-104.9, -85.5, -47.9]
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
 PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
@@ -87,7 +88,7 @@ class FibonacciActionServer(Node):
     def execute_callback(self, goal_handle):
         self.get_logger().info('Executing goal...')
         PHASES = get_phases(
-            self.go_to_position,
+            self.go_to_angles,
             self.vacuum,
             self.servo_to_card,
             self.target_pose,
@@ -131,6 +132,24 @@ class FibonacciActionServer(Node):
         msg = Point()
         msg.x, msg.y, msg.z = (float(v) for v in position)  # Point needs floats, not ints
         self.publisher_position.publish(msg)
+        self.get_logger().info(f'Published go_to_position: {msg}')
+
+        # Blocks until the arm has settled at the target (raises and aborts the deal if it never does)
+        self.wait_for_arrival((msg.x, msg.y, msg.z))
+
+        motor_msg = Int32(data=3)
+        if turn_off_motor_3:
+            self.turn_off_motor_pub.publish(motor_msg)
+            self.get_logger().info('Arrived, turned off motor 3')
+        else:
+            self.turn_on_motor_pub.publish(motor_msg)
+
+    def go_to_angles(self, angles, turn_off_motor_3: bool = False):
+        """Move the end effector to position and block until it gets there.
+        With turn_off_motor_3, motor 3 is switched off (unpowered, free to move) as soon as it arrives."""
+        msg = Vector3()
+        msg.x, msg.y, msg.z = (float(v) for v in angles)  # Point needs floats, not ints
+        self.publisher_angles.publish(msg)
         self.get_logger().info(f'Published go_to_position: {msg}')
 
         # Blocks until the arm has settled at the target (raises and aborts the deal if it never does)
