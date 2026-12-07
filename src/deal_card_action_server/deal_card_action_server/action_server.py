@@ -48,7 +48,7 @@ def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal, ser
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
-        ("reset", [lambda: go_to(RESET_POSE), servo(0.0)], False),
+        ("reset", [lambda: go_to(RESET_POSE), lambda: servo(0.0)], False),
         ("to_deck", [lambda: go_to(DECK_POSE, True), lambda: turn_on_motor(3)], False),
         ("grasp", [lambda: vacuum(CLOSE), lambda: go_to(DECK_POSE_ABOVE)], False),
         ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
