@@ -227,7 +227,7 @@ class ArmKinematics(Node):
         self.set_servo_angle(servo_deg)
 
     def set_servo_angle(self, servo_deg):
-        if self.servo is None:
+        if self.servo is None or self.servo_deg is None:
             return
         value = max(-1.0, min(1.0, servo_deg / 90.0))
         self.servo_deg = value * 90.0
