@@ -6,7 +6,7 @@ from rclpy.action import ActionServer
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import Bool, Int32
+from std_msgs.msg import Bool, Int32, Float32
 from std_srvs.srv import Trigger
 from geometry_msgs.msg import Point, Vector3
 
@@ -41,14 +41,14 @@ DEALER_SEAT_POSE = [
     [-40, -97, -15], # Above
 ]
 
-def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal):
+def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal, servo):
     # Grip Positions
     CLOSE = True
     OPEN = False
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
-        ("reset", [lambda: go_to(RESET_POSE)], False),
+        ("reset", [lambda: go_to(RESET_POSE), servo(0)], False),
         ("to_deck", [lambda: go_to(DECK_POSE, True), lambda: turn_on_motor(3)], False),
         ("grasp", [lambda: vacuum(CLOSE), lambda: go_to(DECK_POSE_ABOVE)], False),
         ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
@@ -68,6 +68,10 @@ class DealCardActionServer(Node):
         self.publisher_position = self.create_publisher(
             Point,
             'arm_kinematics/go_to_position',
+            10)
+        self.servo_pub = self.create_publisher(
+            Point,
+            'arm_kinematics/set_servo_angle',
             10)
         self.turn_off_motor_pub = self.create_publisher(
             Int32,
@@ -117,7 +121,8 @@ class DealCardActionServer(Node):
             self.target_pose,
             goal_handle.request.target,
             self.turn_on_motor,
-            self.next_deal
+            self.next_deal,
+            self.set_servo_angle
         )
         for name, cmds, face_up_only in PHASES:
             if face_up_only and not goal_handle.request.face_up:
@@ -258,6 +263,9 @@ class DealCardActionServer(Node):
 
         self.deal_cli.call_async(Trigger.Request()).add_done_callback(on_response)
 
+    def set_servo_angle(self, angle):
+        self.servo_pub.publish(Float32(data=angle))
+        self.get_logger().info(f'Set servo angle to {angle}')
 
 
 def main(args=None):
