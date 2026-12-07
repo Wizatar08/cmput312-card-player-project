@@ -42,8 +42,8 @@ DEALER_SEAT_POSE = [
 
 def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor):
     # Grip Positions
-    CLOSE = False
-    OPEN = True
+    CLOSE = True
+    OPEN = False
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
