@@ -70,7 +70,7 @@ class DealCardActionServer(Node):
             'arm_kinematics/go_to_position',
             10)
         self.servo_pub = self.create_publisher(
-            Point,
+            Float32,
             'arm_kinematics/set_servo_angle',
             10)
         self.turn_off_motor_pub = self.create_publisher(
@@ -286,3 +286,5 @@ def main(args=None):
 
 if __name__ == '__main__':
     main()
+
+
