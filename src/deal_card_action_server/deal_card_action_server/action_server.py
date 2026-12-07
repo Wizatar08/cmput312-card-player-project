@@ -114,7 +114,6 @@ class DealCardActionServer(Node):
             self.go_to_angles,
             # self.go_to_position,
             self.vacuum,
-            self.servo_to_card,
             self.target_pose,
             goal_handle.request.target,
             self.turn_on_motor,
@@ -249,6 +248,7 @@ class DealCardActionServer(Node):
             raise ValueError(f"Unknown seat: {target}")
 
     def next_deal(self):
+        self.get_logger().info('Calling /deal_done service...')
         self.deal_cli.wait_for_service()
         def on_response(future):
             try:

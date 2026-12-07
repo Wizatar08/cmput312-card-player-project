@@ -164,6 +164,7 @@ class GameLogicNode(Node):
         self._advance_after_deal()
 
     def on_deal_done(self, req, resp):
+        self.get_logger().info(f'Deal done for {self.waiting_for_card}')
         self._advance_after_deal()
         resp.success = True
         return resp
