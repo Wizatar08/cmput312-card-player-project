@@ -88,7 +88,7 @@ class FibonacciActionServer(Node):
         self._ee_pos = None
         self._ee_count = 0   # increases with every position update
         self.create_subscription(
-            Vector3, 'arm_kinematics/ee_world_coords', self.on_ee_coords, 10,
+            Vector3, 'arm_kinematics/joint_angles', self.on_ee_coords, 10,
             callback_group=MutuallyExclusiveCallbackGroup())
 
         self._action_server = ActionServer(
