@@ -19,12 +19,24 @@ VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switchi
 
 # Ground level: Z=5
 # DECK_POSE = [3.5, 27.5, 10] Old not in angles
-DECK_POSE = [-104.9, -85.5, -47.9]
+# LEDGE_POSE = [2.2, -27.1, 23.2]
+# FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
+# PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
+# DEALER_SEAT_POSE = [-20.0, -17.6, 6]
+
+DECK_POSE_ABOVE = [-104.9, -85.5, -47.9]
+DECK_POSE = [-104.9, -37.5, -74.1]
+# TODO: Set flipping positions in joint angle coordinates
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
-PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
-DEALER_SEAT_POSE = [-20.0, -17.6, 6]
-
+PLAYER_SEAT_POSE = [
+    [0, -66, -50] # Above
+    [0, -100, -25] # Below
+]
+DEALER_SEAT_POSE = [
+    [-40, -66, -50] # Above
+    [-40, -100, -25] # Below
+]
 
 def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     # Grip Positions
@@ -33,14 +45,14 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
-        ("to_deck", [lambda: go_to(DECK_POSE, True)], False),
+        ("to_deck", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(DECK_POSE, True)], False),
         ("grasp", [lambda: vacuum(CLOSE)], False),
-        ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
+        ("to_ledge", [lambda: go_to(DECK_POSE_ABOVE, True), lambda: go_to(LEDGE_POSE)], True),   # flip
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
         ("visual_servo", [lambda: servo_to_card()], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
-        ("to_target", [lambda: go_to(target_pose(target), True)], False),
+        ("to_target", [lambda: go_to(target_pose(target)[0], True)],lambda: go_to(target_pose(target)[1], True)], False),
         ("release", [lambda: vacuum(OPEN)], False)
     ]
 
