@@ -134,9 +134,9 @@ class FibonacciActionServer(Node):
         msg = Int32()
         msg.data = 3
         if turn_off_motor_3:
-            self.turn_off_motor_pub.publish()
+            self.turn_off_motor_pub.publish(msg)
         else:
-            self.turn_on_motor_pub.publish()
+            self.turn_on_motor_pub.publish(msg)
 
     def wait_for_arrival(self, target):
         """

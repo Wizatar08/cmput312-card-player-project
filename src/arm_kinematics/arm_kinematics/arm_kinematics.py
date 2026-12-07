@@ -116,7 +116,9 @@ class ArmKinematics(Node):
         return abs(deg) / 360.0 * self.GEAR_RATIOS[i]
 
     def _motor_rev_to_joint_deg(self, i: int, rev: float) -> float:
-        return rev / self.GEAR_RATIOS[i] * 360.0 + self.JOINT_OFFSETS_DEG[i]
+        # Exact inverse of _joint_deg_to_motor_rev (including MULTI), so measured angles use the same
+        # convention as commanded ones
+        return rev / (self.GEAR_RATIOS[i] * self.MULTI[i]) * 360.0 + self.JOINT_OFFSETS_DEG[i]
 
     def _on_control_loop_done(self, fut):
         if not fut.cancelled() and fut.exception() is not None:
@@ -168,7 +170,7 @@ class ArmKinematics(Node):
                 self._update_current_angles(results)
                 if self._current_deg is not None:
                     q = self._current_deg
-                    pos = self.get_position(q[0] * self.MULTI[0], q[1] * self.MULTI[1], q[2] * self.MULTI[2])
+                    pos = self.get_position(q[0], q[1], q[2])
                     solenoid_str = 'N/A' if self.solenoid is None else ('On' if self.solenoid.value else 'Off')
                     servo_str = 'N/A' if self.servo is None or self.servo_deg is None else f'{self.servo_deg:.1f}'
 
