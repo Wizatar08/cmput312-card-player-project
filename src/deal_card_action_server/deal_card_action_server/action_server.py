@@ -52,7 +52,7 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
         ("visual_servo", [lambda: servo_to_card()], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
-        ("to_target", [lambda: go_to(target_pose(target)[0], True)],lambda: go_to(target_pose(target)[1], True)], False),
+        ("to_target", [lambda: go_to(target_pose(target)[0], True), lambda: go_to(target_pose(target)[1], True)], False),
         ("release", [lambda: vacuum(OPEN)], False)
     ]
 
