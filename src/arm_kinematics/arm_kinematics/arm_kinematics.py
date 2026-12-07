@@ -36,6 +36,12 @@ class ArmKinematics(Node):
     # Long enough for a full sweep; raise it if the servo stops short of the angle.
     SERVO_MOVE_TIME_S = 0.7
 
+    # Servo angle that keeps the end effector facing straight down, as a function of link 3's angle from
+    # vertical (q2 + q3):  servo = SERVO_DOWN_SIGN * (q2 + q3) + SERVO_DOWN_OFFSET_DEG
+    # These depend on how the servo is mounted, so calibrate them (see point_servo_down).
+    SERVO_DOWN_SIGN = 1.0
+    SERVO_DOWN_OFFSET_DEG = 0.0
+
     # Joint angle limits
     Q1_MIN_DEG = -105.0
     Q1_MAX_DEG = 105.0
@@ -142,8 +148,6 @@ class ArmKinematics(Node):
         while self._running:
 
             target = self._target_deg
-            # if target is not None and (self._current_deg is None):
-            #     self.set_servo_angle(target[1] + target[2])
 
             # Build one command per motor every cycle
             commands = []
@@ -201,8 +205,26 @@ class ArmKinematics(Node):
             self._current_deg = np.array(current)
 
     def set_joint_targets(self, q_deg):
-        """Command the arm to the given joint angles (degrees)."""
+        """Command the arm to the given joint angles (degrees), and turn the servo so the end effector faces down there."""
         self._target_deg = np.array(q_deg, dtype=float)
+        self.point_servo_down(self._target_deg)
+
+    def point_servo_down(self, q_deg):
+        """
+        Turn the servo so the end effector faces straight down when the arm is at joint angles q_deg.
+        Link 3 leans (q2 + q3) degrees from vertical, so the servo turns the same amount the other way.
+
+        To calibrate: set the joint angles to (0, 90, 0) (link 3 horizontal) and adjust SERVO_DOWN_OFFSET_DEG
+        until the end effector points down, then try (0, 45, 0): if it's now tilted twice as far
+        instead of down, flip SERVO_DOWN_SIGN.
+        """
+        servo_deg = self.SERVO_DOWN_SIGN * (q_deg[1] + q_deg[2]) + self.SERVO_DOWN_OFFSET_DEG
+        servo_deg = (servo_deg + 180.0) % 360.0 - 180.0
+        if abs(servo_deg) > 90.0:
+            self.get_logger().warn(
+                f'End effector needs servo angle {servo_deg:.1f} deg to face down, outside the servo range '
+                f'(+-90), so it will be tilted')
+        self.set_servo_angle(servo_deg)
 
     def set_servo_angle(self, servo_deg):
         if self.servo is None:
