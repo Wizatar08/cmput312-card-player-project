@@ -227,11 +227,12 @@ class ArmKinematics(Node):
         self.set_servo_angle(servo_deg)
 
     def set_servo_angle(self, servo_deg):
-        if self.servo is None or self.servo_deg is None:
+        if self.servo is None:
             return
         value = max(-1.0, min(1.0, servo_deg / 90.0))
         self.servo_deg = value * 90.0
         self.servo.value = value
+        self.get_logger().info(f'Setting end effector servo to {self.servo_deg:.2f} deg, actual {self.servo_value:.2f} deg')
 
         # Stop sending pulses once the servo has had time to reach the angle (restarting the wait if a new
         # command arrives first). It then holds its position by friction instead of jittering.
@@ -430,4 +431,6 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
 
