@@ -26,7 +26,10 @@ if [ "$1" = "--run" ]; then
     title="${entry%%|*}"
     cmd="${entry#*|}"
     sleep "$(( $2 / 2 ))"   # stagger startup slightly so nodes come up in the order listed
-    source /opt/ros/jazzy/setup.bash
+    # Use the sourced distro if there is one, otherwise whichever ROS is installed (e.g. a different one on the Pi)
+    ros_setup="/opt/ros/$ROS_DISTRO/setup.bash"
+    [ -n "$ROS_DISTRO" ] && [ -f "$ros_setup" ] || ros_setup="$(ls /opt/ros/*/setup.bash 2>/dev/null | head -n 1)"
+    source "$ros_setup"
     source "$WS/install/setup.bash"
     echo ">>> $cmd"
     $cmd
@@ -41,15 +44,58 @@ if [ ! -f "$WS/install/setup.bash" ]; then
     exit 1
 fi
 
-TABS=()
+START_HINT="Start a round with:  ros2 service call /start_game std_srvs/srv/Trigger"
+
+# On a desktop: one gnome-terminal window, one tab per node
+if [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v gnome-terminal > /dev/null; then
+    TABS=()
+    for i in "${!NODES[@]}"; do
+        title="${NODES[$i]%%|*}"
+        # -e (one command per tab) is deprecated but is the only way to give each tab
+        # its own command in a single gnome-terminal call; "--" only works for one tab
+        TABS+=(--tab --title="$title" -e "bash '$SCRIPT' --run $i")
+    done
+
+    if gnome-terminal --window "${TABS[@]}"; then
+        echo "Started ${#NODES[@]} nodes in one terminal window (one tab each)."
+        echo "$START_HINT"
+        exit 0
+    fi
+    echo "gnome-terminal failed, falling back to tmux."
+fi
+
+# Over SSH (no display) there are no windows to open, so use tmux: one tmux window per node
+if ! command -v tmux > /dev/null; then
+    echo "No display and tmux is not installed. Install it with:  sudo apt install tmux"
+    exit 1
+fi
+
+SESSION=blackjack
+if tmux has-session -t "$SESSION" 2> /dev/null; then
+    echo "Nodes already running in tmux session '$SESSION'. Attach with:  tmux attach -t $SESSION"
+    echo "Or stop them first with:  tmux kill-session -t $SESSION"
+    exit 1
+fi
+
 for i in "${!NODES[@]}"; do
     title="${NODES[$i]%%|*}"
-    # -e (one command per tab) is deprecated but is the only way to give each tab
-    # its own command in a single gnome-terminal call; "--" only works for one tab
-    TABS+=(--tab --title="$title" -e "bash '$SCRIPT' --run $i")
+    if [ "$i" -eq 0 ]; then
+        tmux new-session -d -s "$SESSION" -n "$title" "bash '$SCRIPT' --run $i"
+    else
+        tmux new-window -t "$SESSION" -n "$title" "bash '$SCRIPT' --run $i"
+    fi
 done
+tmux select-window -t "$SESSION:0"
 
-gnome-terminal --window "${TABS[@]}" 2>/dev/null
+echo "Started ${#NODES[@]} nodes in tmux session '$SESSION' (one window each)."
+echo "  Switch window: Ctrl+B then 0-$(( ${#NODES[@]} - 1 )) (or n / p)   Detach: Ctrl+B then d"
+echo "  Reattach: tmux attach -t $SESSION   Stop everything: tmux kill-session -t $SESSION"
+echo "$START_HINT"
+sleep 2
 
-echo "Started ${#NODES[@]} nodes in one terminal window (one tab each)."
-echo "Start a round with:  ros2 service call /start_game std_srvs/srv/Trigger"
+# Attach right away (or switch to it if this is already running inside tmux)
+if [ -n "$TMUX" ]; then
+    tmux switch-client -t "$SESSION"
+else
+    tmux attach -t "$SESSION"
+fi
