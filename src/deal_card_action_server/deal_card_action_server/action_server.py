@@ -251,7 +251,7 @@ class DealCardActionServer(Node):
         self.deal_cli.wait_for_service()
         def on_response(future):
             try:
-                if future.result().success:
+                future.result()
             except Exception as e:
                 self.get_logger().error(f'/deal_done service call failed: {e}')
 
