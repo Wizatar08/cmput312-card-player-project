@@ -9,7 +9,7 @@ from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
 from geometry_msgs.msg import Point, Vector3
 from std_msgs.msg import Float32, Bool, Int32
-from gpiozero import Servo, DigitalOutputDevice
+from gpiozero import AngularServo, DigitalOutputDevice
 
 class ArmKinematics(Node):
 
@@ -85,7 +85,7 @@ class ArmKinematics(Node):
         self.servo_deg = None        # last commanded servo angle, None = never commanded
         self._servo_release_timer = None
         try:
-            self.servo = Servo(12, initial_value=None)
+            self.servo = AngularServo(12, min_angle=-180, max_angle=180)
         except:
             self.get_logger().error("Cannot find the end effector servo, all servo commands will be ignored")
             self.servo = None
@@ -229,8 +229,8 @@ class ArmKinematics(Node):
     def set_servo_angle(self, servo_deg):
         if self.servo is None:
             return
-        value = max(-1.0, min(1.0, servo_deg / 90.0))
-        self.servo_deg = value * 90.0
+        value = max(-1.0, min(1.0, servo_deg / 180.0))
+        self.servo_deg = value * 180.0
         self.servo.value = value
         self.get_logger().info(f'Setting end effector servo to {self.servo_deg:.2f} deg, actual {value:.2f} deg')
 
