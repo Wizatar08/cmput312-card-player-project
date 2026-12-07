@@ -100,6 +100,7 @@ class GameLogicNode(Node):
         self.create_service(Trigger, '/start_game',   self.on_start_game)
         self.create_service(Trigger, '/player_hit',   self.on_hit)
         self.create_service(Trigger, '/player_stand', self.on_stand)
+        self.create_service(Trigger, '/deal_done', self.on_deal_done)
 
     # --- Callbacks --- #
 
@@ -161,6 +162,11 @@ class GameLogicNode(Node):
         # reset for next card
         self.waiting_for_card = None
         self._advance_after_deal()
+
+    def on_deal_done(self, req, resp):
+        self._advance_after_deal()
+        resp.success = True
+        return resp
 
     def on_hit(self, req, resp):
         if self.state != GameState.PLAYER_TURN:

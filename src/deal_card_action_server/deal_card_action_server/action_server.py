@@ -7,6 +7,7 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool, Int32
+from std_msgs.srv import Trigger
 from geometry_msgs.msg import Point, Vector3
 
 from custom_actions.action import DealCard
@@ -40,7 +41,7 @@ DEALER_SEAT_POSE = [
     [-40, -100, -25] # Below
 ]
 
-def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor):
+def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor, next_deal):
     # Grip Positions
     CLOSE = True
     OPEN = False
@@ -55,7 +56,8 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target, turn_on_motor)
         ("visual_servo", [lambda: servo_to_card()], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
         ("to_target", [lambda: go_to(target_pose(target)[0], True), lambda: go_to(target_pose(target)[1], True)], False),
-        ("release", [lambda: vacuum(OPEN)], False)
+        ("release", [lambda: vacuum(OPEN), next_deal], False)
+        
     ]
 
 
@@ -83,6 +85,8 @@ class DealCardActionServer(Node):
             Bool,
             'arm_kinematics/solenoid',
             10)
+
+        self.deal_cli = self.create_client(Trigger, '/deal_done')
 
         # Latest end effector position from arm_kinematics. Its own callback group lets it
         # keep updating (on another executor thread) while a deal blocks waiting for it.
@@ -113,7 +117,8 @@ class DealCardActionServer(Node):
             self.servo_to_card,
             self.target_pose,
             goal_handle.request.target,
-            self.turn_on_motor
+            self.turn_on_motor,
+            self.next_deal
         )
         for name, cmds, face_up_only in PHASES:
             if face_up_only and not goal_handle.request.face_up:
@@ -242,6 +247,20 @@ class DealCardActionServer(Node):
             return DEALER_SEAT_POSE
         else:
             raise ValueError(f"Unknown seat: {target}")
+
+    def next_deal(self):
+        self.deal_cli.wait_for_service()
+        def on_response(future):
+            try:
+                if future.result().success:
+                    print(f'{name}: OK')
+                else:
+                    print(refused_msg)
+            except Exception as e:
+                print(f'{name} failed: {e}')
+
+        self.deal_cli.call_async(Trigger.Request()).add_done_callback(on_response)
+
 
 
 def main(args=None):
