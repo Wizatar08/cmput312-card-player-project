@@ -18,7 +18,7 @@ MOVE_TIMEOUT_S = 15.0        # give up (abort the deal) if the arm hasn't arrive
 VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switching
 
 # Ground level: Z=5
-DECK_POSE = [3.5, 27.5, 9]
+DECK_POSE = [3.5, 27.5, 10]
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
 PLAYER_SEAT_POSE = [-20.0, 17.6, 6]
