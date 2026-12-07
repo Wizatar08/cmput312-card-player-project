@@ -28,17 +28,16 @@ VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switchi
 # DEALER_SEAT_POSE = [[-20.0, -17.6, 10], [-20.0, 17.6, 6] ]
 
 # Angles
+RESET_POSE = [
 DECK_POSE = [-94, -91, -30]
 # TODO: Set flipping positions in joint angle coordinates
 LEDGE_POSE = [2.2, -27.1, 23.2]
 FLIP_OBSERVE_POSE = [3.0, -23.9, 6]
 PLAYER_SEAT_POSE = [
-    [0, -66, -50], # Above
-    [0, -100, -25] # Below
+    [0, -97, -15], # Above
 ]
 DEALER_SEAT_POSE = [
-    [-40, -66, -50], # Above
-    [-40, -100, -25] # Below
+    [-40, -97, -15], # Above
 ]
 
 def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal):
@@ -54,7 +53,7 @@ def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal):
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
-        ("to_target", [lambda: go_to(target_pose(target)[0], True), lambda: go_to(target_pose(target)[1], True)], False),
+        ("to_target", [lambda: go_to(target_pose(target)[0], True)], False),
         ("release", [lambda: vacuum(OPEN), next_deal], False)
         
     ]
