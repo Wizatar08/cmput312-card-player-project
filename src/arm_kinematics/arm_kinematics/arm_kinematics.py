@@ -292,6 +292,7 @@ class ArmKinematics(Node):
 
     # Callback function for setting the servo angle
     def on_set_servo_angles(self, msg: Float32):
+        self.get_logger().info(f'Recieved set_servo_angle with {msg.data:.1f} deg')
         self.set_servo_angle(msg.data)
 
     def on_turn_on_motor(self, msg: Int32):
