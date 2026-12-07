@@ -32,6 +32,10 @@ class ArmKinematics(Node):
     JOINT_ACCEL_LIMIT_DEG_S2 = 60.0       # deg/s^2
     MAXIMUM_TORQUE = [1.0, 2.0, 1.0]        # Nm
 
+    # How long to keep driving the end effector servo after a command before letting it go.
+    # Long enough for a full sweep; raise it if the servo stops short of the angle.
+    SERVO_MOVE_TIME_S = 0.7
+
     # Joint angle limits
     Q1_MIN_DEG = -105.0
     Q1_MAX_DEG = 105.0
@@ -68,9 +72,14 @@ class ArmKinematics(Node):
         self._running = True
         self.get_logger().info("Starting arm_kinematics with no target position")
 
-        # Initialize end effector servo motor
+        # Initialize end effector servo motor.
+        # initial_value=None: send no pulses until the first command, so it doesn't jump to centre on startup.
+        # The Pi generates the pulses in software, so they jitter and a servo that is always being driven twitches
+        # constantly; set_servo_angle stops the pulses again once the servo has had time to get there.
+        self.servo_deg = None        # last commanded servo angle, None = never commanded
+        self._servo_release_timer = None
         try:
-            self.servo = Servo(12)
+            self.servo = Servo(12, initial_value=None)
         except:
             self.get_logger().error("Cannot find the end effector servo, all servo commands will be ignored")
             self.servo = None
@@ -161,7 +170,7 @@ class ArmKinematics(Node):
                     q = self._current_deg
                     pos = self.get_position(q[0] * self.MULTI[0], q[1] * self.MULTI[1], q[2] * self.MULTI[2])
                     solenoid_str = 'N/A' if self.solenoid is None else ('On' if self.solenoid.value else 'Off')
-                    servo_str = 'N/A' if self.servo is None or self.servo.value is None else f'{self.servo.value * 90.0:.1f}'
+                    servo_str = 'N/A' if self.servo is None or self.servo_deg is None else f'{self.servo_deg:.1f}'
 
                     torque_str = ', '.join('n/a' if t is None else f'{t*1000:.2f}' for t in self._torque)
 
@@ -194,8 +203,24 @@ class ArmKinematics(Node):
         self._target_deg = np.array(q_deg, dtype=float)
 
     def set_servo_angle(self, servo_deg):
-        if self.servo is not None:
-            self.servo.value = max(-1.0, min(1.0, servo_deg / 90.0))
+        if self.servo is None:
+            return
+        value = max(-1.0, min(1.0, servo_deg / 90.0))
+        self.servo_deg = value * 90.0
+        self.servo.value = value
+
+        # Stop sending pulses once the servo has had time to reach the angle (restarting the wait if a new
+        # command arrives first). It then holds its position by friction instead of jittering.
+        if self._servo_release_timer is not None:
+            self._servo_release_timer.cancel()
+            self.destroy_timer(self._servo_release_timer)
+        self._servo_release_timer = self.create_timer(self.SERVO_MOVE_TIME_S, self._release_servo)
+
+    def _release_servo(self):
+        self._servo_release_timer.cancel()
+        self.destroy_timer(self._servo_release_timer)
+        self._servo_release_timer = None
+        self.servo.detach()
 
     def destroy_node(self):
         # Stop the control loop (which sends a final stop to the motors)
