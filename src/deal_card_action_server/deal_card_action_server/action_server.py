@@ -162,7 +162,7 @@ class FibonacciActionServer(Node):
         msg = Vector3()
         msg.x, msg.y, msg.z = (float(v) for v in angles)  # Point needs floats, not ints
         self.publisher_angles.publish(msg)
-        self.get_logger().info(f'Published go_to_position: {msg}')
+        self.get_logger().info(f'Published go_to_angles: {msg}')
 
         # Blocks until the arm has settled at the target (raises and aborts the deal if it never does)
         self.wait_for_arrival((msg.x, msg.y, msg.z))
