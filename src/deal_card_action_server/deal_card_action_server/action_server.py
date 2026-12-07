@@ -28,7 +28,7 @@ VACUUM_SETTLE_S = 0.5        # time for the suction to grab/let go after switchi
 # DEALER_SEAT_POSE = [[-20.0, -17.6, 10], [-20.0, 17.6, 6] ]
 
 # Angles
-RESET_POSE = [
+RESET_POSE = [0, 117, -117]
 DECK_POSE = [-94, -91, -30]
 # TODO: Set flipping positions in joint angle coordinates
 LEDGE_POSE = [2.2, -27.1, 23.2]
@@ -47,6 +47,7 @@ def get_phases(go_to, vacuum, target_pose, target, turn_on_motor, next_deal):
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
+        ("reset", [lambda: go_to(RESET_POSE)], False),
         ("to_deck", [lambda: go_to(DECK_POSE, True), lambda: turn_on_motor(3)], False),
         ("grasp", [lambda: vacuum(CLOSE)], False),
         ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
