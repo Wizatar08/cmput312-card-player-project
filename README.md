@@ -15,6 +15,7 @@ When making changes: you will need to rebuild executables and refresh the enviro
 *Running the entire project*
 
 Use the `start_all.sh` to start all nodes at the same time. This will open in a separate terminal window.
+Leave the tmux window with `tmux kill-session -t blackjack`
 
 *Running nodes*
 

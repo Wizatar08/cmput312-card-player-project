@@ -131,8 +131,8 @@ class ArmKinematics(Node):
         while self._running:
 
             target = self._target_deg
-            if target is not None and (self._current_deg is None):
-                self.set_servo_angle(target[1] + target[2])
+            # if target is not None and (self._current_deg is None):
+            #     self.set_servo_angle(target[1] + target[2])
 
             # Build one command per motor every cycle
             commands = []
