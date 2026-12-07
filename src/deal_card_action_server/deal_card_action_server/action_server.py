@@ -6,7 +6,7 @@ from rclpy.action import ActionServer
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Int32
 from geometry_msgs.msg import Point, Vector3
 
 from custom_actions.action import DealCard
@@ -32,14 +32,14 @@ def get_phases(go_to, vacuum, servo_to_card, target_pose, target):
     return [
         # name, action(s), face_up_only
         # lambdas so each command runs when its phase is reached, not when the list is built
-        ("to_deck", [lambda: go_to(DECK_POSE)], False),
+        ("to_deck", [lambda: go_to(DECK_POSE, True)], False),
         ("grasp", [lambda: vacuum(CLOSE)], False),
         ("to_ledge", [lambda: go_to(LEDGE_POSE)], True),   # flip
         ("drop_to_flip", [lambda: vacuum(OPEN)], True),
         ("to_flip_observe", [lambda: go_to(FLIP_OBSERVE_POSE)], True),
         ("visual_servo", [lambda: servo_to_card()], True),
         ("grasp_flipped", [lambda: vacuum(CLOSE)], True),
-        ("to_target", [lambda: go_to(target_pose(target))], False),
+        ("to_target", [lambda: go_to(target_pose(target), True)], False),
         ("release", [lambda: vacuum(OPEN)], False)
     ]
 
@@ -49,17 +49,25 @@ class FibonacciActionServer(Node):
     def __init__(self):
         super().__init__('fibonacci_action_server')
         self.publisher_position = self.create_publisher(
-                Point,
-                'arm_kinematics/go_to_position',
-                10)
+            Point,
+            'arm_kinematics/go_to_position',
+            10)
+        self.turn_off_motor_pub = self.create_publisher(
+            Int32,
+            'arm_kinematics/turn_off_motor',
+            10)
+        self.turn_on_motor_pub = self.create_publisher(
+            Int32,
+            'arm_kinematics/turn_on_motor',
+            10)
         self.publisher_angles = self.create_publisher(
-                Vector3,
-                'arm_kinematics/set_joint_angles',
-                10)
+            Vector3,
+            'arm_kinematics/set_joint_angles',
+            10)
         self.publisher_vacuum = self.create_publisher(
-                Bool,
-                'arm_kinematics/solenoid',
-                10)
+            Bool,
+            'arm_kinematics/solenoid',
+            10)
 
         # Latest end effector position from arm_kinematics. Its own callback group lets it
         # keep updating (on another executor thread) while a deal blocks waiting for it.
@@ -117,12 +125,18 @@ class FibonacciActionServer(Node):
             self._ee_count += 1
 
     # --- Command Functions --- #
-    def go_to_position(self, position):
+    def go_to_position(self, position, turn_off_motor_3: bool = False):
         msg = Point()
         msg.x, msg.y, msg.z = (float(v) for v in position)  # Point needs floats, not ints
         self.publisher_position.publish(msg)
         self.get_logger().info(f'Published go_to_position: {msg}')
         self.wait_for_arrival((msg.x, msg.y, msg.z))
+        msg = Int32()
+        msg.data = 3
+        if turn_off_motor_3:
+            self.turn_off_motor_pub.publish()
+        else:
+            self.turn_on_motor_pub.publish()
 
     def wait_for_arrival(self, target):
         """
@@ -161,6 +175,9 @@ class FibonacciActionServer(Node):
         self.publisher_vacuum.publish(msg)
         self.get_logger().info(f'Published vacuum: {msg}')
         time.sleep(VACUUM_SETTLE_S)
+        turn_on_msg = Int32()
+        turn_on_msg.data = 3
+        self.turn_on_motor_pub.publish(turn_on_msg)
 
     def servo_to_card(self):
         # TODO: This relies on visual servoing,
